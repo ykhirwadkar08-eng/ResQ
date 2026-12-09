@@ -626,7 +626,7 @@ export default function CitizenPortal({ language = 'en' }) {
               1-Click Quick Presets
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {PRESET_CHIPS.map((preset) => (
+              {PRESET_CHIPS.map((preset) => {
                 const presetAccent =
                   preset.type === 'Fire'
                     ? 'hover:border-rose-500/60 hover:text-rose-300 border-rose-500/25'
@@ -649,7 +649,7 @@ export default function CitizenPortal({ language = 'en' }) {
                     {preset.label}
                   </button>
                 );
-              ))}
+              })}
             </div>
           </div>
 
