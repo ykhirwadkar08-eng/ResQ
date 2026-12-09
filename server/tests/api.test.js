@@ -208,3 +208,147 @@ test('Suitable shelter endpoint excludes shelters inside active hazard zones', a
   // First recommended shelter must be suitable
   assert.equal(res.data.shelters[0].suitable, true);
 });
+
+test('Resource Management Tests 1-10: CRUD, duplicate assignment lock, release, unavailable, shortage, RBAC', async () => {
+  // Test 10: Citizen cannot create/update/delete resources
+  const regCitizen = await api('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'resourcetestcitizen@example.com',
+      password: 'Password123!',
+      fullName: 'Citizen Unauthorized',
+    }),
+  });
+  const unauthCreate = await api('/api/admin/resources', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${regCitizen.data.token}` },
+    body: JSON.stringify({
+      name: 'Unauthorized Ambulance',
+      category: 'Medical Resources',
+      type: 'Ambulances',
+      location: 'Pune',
+      lat: 18.52,
+      lng: 73.85,
+    }),
+  });
+  assert.equal(unauthCreate.status, 403);
+
+  // Admin login
+  const login = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'admin@resq.gov.in',
+      password: 'Admin@ResQ2026',
+      expectedRole: 'admin',
+    }),
+  });
+  const authHeaders = { Authorization: `Bearer ${login.data.token}` };
+  const beforeBoot = await api('/api/admin/bootstrap', { headers: authHeaders });
+  const initialTotal = beforeBoot.data.resourceMetrics.total;
+
+  // Test 1: Add a new ambulance
+  const addAmb = await api('/api/admin/resources', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      resourceCode: 'AMB-99',
+      name: 'Koregaon ALS Ambulance 99',
+      category: 'Medical Resources',
+      type: 'Advanced life support ambulances',
+      location: 'Koregaon Park Depot, Pune',
+      lat: 18.5362,
+      lng: 73.894,
+      quantity: 1,
+    }),
+  });
+  assert.equal(addAmb.status, 201);
+
+  // Test 2: Add a fire engine under Fire and Rescue
+  const addFire = await api('/api/admin/resources', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      resourceCode: 'FT-99',
+      name: 'Baner Fire Engine 99',
+      category: 'Fire and Rescue',
+      type: 'Fire engines',
+      location: 'Baner Fire Station, Pune',
+      lat: 18.559,
+      lng: 73.7868,
+      quantity: 1,
+    }),
+  });
+  assert.equal(addFire.status, 201);
+
+  const afterAddBoot = await api('/api/admin/bootstrap', { headers: authHeaders });
+  assert.equal(afterAddBoot.data.resourceMetrics.total, initialTotal + 2);
+  const amb99 = afterAddBoot.data.resources.find((r) => r.resourceCode === 'AMB-99');
+  const ft99 = afterAddBoot.data.resources.find((r) => r.resourceCode === 'FT-99');
+  assert.ok(amb99);
+  assert.equal(ft99.category, 'Fire and Rescue');
+
+  // Test 3: Assign AMB-99 to active medical incident INC-103
+  const inc103 = afterAddBoot.data.incidents.find((i) => i.incidentCode === 'INC-103');
+  const inc102 = afterAddBoot.data.incidents.find((i) => i.incidentCode === 'INC-102');
+  const assignAmb = await api('/api/admin/dispatch', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ incidentId: inc103.id, resourceIds: [amb99.id] }),
+  });
+  assert.equal(assignAmb.status, 201);
+
+  const afterDispatchBoot = await api('/api/admin/bootstrap', { headers: authHeaders });
+  const deployedAmb99 = afterDispatchBoot.data.resources.find((r) => r.id === amb99.id);
+  assert.equal(deployedAmb99.status, 'Deployed');
+  assert.equal(deployedAmb99.assignedIncidentId, inc103.id);
+
+  // Test 4: Attempt duplicate active assignment of AMB-99 to INC-102 -> blocked (409)
+  const dupAssign = await api('/api/admin/dispatch', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ incidentId: inc102.id, resourceIds: [amb99.id] }),
+  });
+  assert.equal(dupAssign.status, 409);
+
+  // Deleting an actively assigned resource is blocked (409)
+  const delBlocked = await api(`/api/admin/resources/${amb99.id}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  });
+  assert.equal(delBlocked.status, 409);
+
+  // Test 5: Release AMB-99 after completion -> status returns to Available
+  const releaseAmb = await api(`/api/admin/assignments/${deployedAmb99.assignmentId}`, {
+    method: 'PATCH',
+    headers: authHeaders,
+    body: JSON.stringify({ status: 'Released' }),
+  });
+  assert.equal(releaseAmb.status, 200);
+
+  const afterReleaseBoot = await api('/api/admin/bootstrap', { headers: authHeaders });
+  const releasedAmb = afterReleaseBoot.data.resources.find((r) => r.id === amb99.id);
+  assert.equal(releasedAmb.status, 'Available');
+
+  // Test 6: Mark FT-99 unavailable -> stats update
+  const markUnavail = await api(`/api/admin/resources/${ft99.id}`, {
+    method: 'PATCH',
+    headers: authHeaders,
+    body: JSON.stringify({ status: 'Unavailable', reason: 'Pump maintenance' }),
+  });
+  assert.equal(markUnavail.status, 200);
+
+  const afterUnavailBoot = await api('/api/admin/bootstrap', { headers: authHeaders });
+  assert.equal(afterUnavailBoot.data.resourceMetrics.unavailable >= 1, true);
+
+  // Test 7: Shortage warning when incident requires more Fire and Rescue than available
+  const reqRes = await api(`/api/admin/resource-requirements/${inc102.id}`, {
+    method: 'PUT',
+    headers: authHeaders,
+    body: JSON.stringify({ resourceCategory: 'Fire and Rescue', requiredQuantity: 5 }),
+  });
+  assert.equal(reqRes.status, 200);
+  const inc102Shortage = reqRes.data.shortageWarnings.find((w) => w.incidentId === inc102.id);
+  assert.ok(inc102Shortage);
+  assert.equal(inc102Shortage.gaps[0].category, 'Fire and Rescue');
+  assert.ok(inc102Shortage.gaps[0].shortage > 0);
+});

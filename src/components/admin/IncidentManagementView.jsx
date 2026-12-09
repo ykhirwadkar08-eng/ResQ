@@ -5,10 +5,12 @@ import {
   MapPin,
   Search,
   Send,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import { useCrisis } from '../../context/CrisisContext';
 import ThreatBadge, { getEffectiveThreat } from '../common/ThreatBadge';
+import AssignResourcesModal from './resources/AssignResourcesModal';
 
 const STATUS_OPTIONS = [
   'REPORTED',
@@ -28,6 +30,9 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
   const [rejectReason, setRejectReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [resolveReleaseModal, setResolveReleaseModal] = useState(null);
+  const [releaseIds, setReleaseIds] = useState([]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -242,9 +247,18 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
                 <select
                   disabled={busy}
                   value={selected.status}
-                  onChange={(e) =>
-                    handleUpdate({ status: e.target.value }, `Status updated to ${e.target.value}.`)
-                  }
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    const activeAssigned = (selected.assignments || []).filter(
+                      (a) => a.assignmentStatus !== 'Released' && a.resourceId,
+                    );
+                    if (next === 'RESOLVED' && activeAssigned.length > 0) {
+                      setReleaseIds(activeAssigned.map((a) => a.resourceId));
+                      setResolveReleaseModal(activeAssigned);
+                    } else {
+                      handleUpdate({ status: next }, `Status updated to ${next}.`);
+                    }
+                  }}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
                 >
                   {STATUS_OPTIONS.map((s) => (
@@ -303,14 +317,24 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
                 )}
 
                 {['VERIFIED', 'DISPATCHED', 'RESPONDING'].includes(selected.status) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenDispatch(selected.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    Dispatch Units / Teams
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAssignModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-500"
+                    >
+                      <Truck className="h-3.5 w-3.5" />
+                      Assign Resources
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenDispatch(selected.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 text-xs font-bold text-blue-300 hover:bg-blue-500/25"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Dispatch Console
+                    </button>
+                  </>
                 )}
 
                 {selected.status !== 'REJECTED' && selected.status !== 'RESOLVED' && (
@@ -393,6 +417,80 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
           </div>
         )}
       </section>
+
+      {assignModalOpen && selected && (
+        <AssignResourcesModal
+          incident={selected}
+          onClose={() => setAssignModalOpen(false)}
+          onSuccess={(msg) => setFeedback(msg)}
+        />
+      )}
+
+      {resolveReleaseModal && selected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setResolveReleaseModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#0b1630] p-6 shadow-2xl text-xs space-y-4"
+          >
+            <h3 className="text-base font-bold text-white">
+              Confirm Resource Release for {selected.incidentCode}
+            </h3>
+            <p className="text-slate-300">
+              Select which deployed resources are ready to return to Available. Unchecked resources will remain in Returning status until confirmed.
+            </p>
+            <div className="space-y-2">
+              {resolveReleaseModal.map((asg) => (
+                <label
+                  key={asg.id}
+                  className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-white"
+                >
+                  <input
+                    type="checkbox"
+                    checked={releaseIds.includes(asg.resourceId)}
+                    onChange={() =>
+                      setReleaseIds((prev) =>
+                        prev.includes(asg.resourceId)
+                          ? prev.filter((id) => id !== asg.resourceId)
+                          : [...prev, asg.resourceId],
+                      )
+                    }
+                  />
+                  <span>
+                    <strong className="font-mono">{asg.unitCode}</strong> ({asg.assignmentStatus})
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResolveReleaseModal(null)}
+                className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleUpdate(
+                    { status: 'RESOLVED', releaseResourceIds: releaseIds },
+                    `${selected.incidentCode} resolved; selected resources released.`,
+                  );
+                  setResolveReleaseModal(null);
+                }}
+                className="rounded-xl bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-500"
+              >
+                Confirm Resolution
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,6 +25,9 @@ export function CrisisProvider({ children }) {
   const [data, setData] = useState({
     incidents: [],
     resources: [],
+    resourceMetrics: null,
+    resourceRequirements: [],
+    shortageWarnings: [],
     responseTeams: [],
     volunteers: [],
     shelters: [],
@@ -62,6 +65,9 @@ export function CrisisProvider({ children }) {
         setData({
           incidents: boot.incidents || [],
           resources: boot.resources || [],
+          resourceMetrics: boot.resourceMetrics || null,
+          resourceRequirements: boot.resourceRequirements || [],
+          shortageWarnings: boot.shortageWarnings || [],
           responseTeams: boot.responseTeams || [],
           volunteers: boot.volunteers || [],
           shelters: boot.shelters || [],
@@ -165,22 +171,79 @@ export function CrisisProvider({ children }) {
 
   const adminCreateResource = useCallback(
     async (payload) => {
-      await apiRequest('/api/admin/resources', {
+      const res = await apiRequest('/api/admin/resources', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       await refreshData({ silent: true });
+      return res;
     },
     [refreshData],
   );
 
   const adminUpdateResource = useCallback(
     async (resourceId, payload) => {
-      await apiRequest(`/api/admin/resources/${resourceId}`, {
+      const res = await apiRequest(`/api/admin/resources/${resourceId}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
       await refreshData({ silent: true });
+      return res;
+    },
+    [refreshData],
+  );
+
+  const adminDeleteResource = useCallback(
+    async (resourceId) => {
+      await apiRequest(`/api/admin/resources/${resourceId}`, {
+        method: 'DELETE',
+      });
+      await refreshData({ silent: true });
+    },
+    [refreshData],
+  );
+
+  const adminGetResourceHistory = useCallback(async (resourceId) => {
+    return apiRequest(`/api/admin/resources/${resourceId}/history`);
+  }, []);
+
+  const adminReserveResource = useCallback(
+    async (resourceId, payload) => {
+      const res = await apiRequest(`/api/admin/resources/${resourceId}/reserve`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      await refreshData({ silent: true });
+      return res;
+    },
+    [refreshData],
+  );
+
+  const adminSetResourceRequirement = useCallback(
+    async (incidentId, payload) => {
+      const res = await apiRequest(`/api/admin/resource-requirements/${incidentId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      await refreshData({ silent: true });
+      return res;
+    },
+    [refreshData],
+  );
+
+  const adminGetReallocationCandidates = useCallback(async (targetIncidentId, category) => {
+    const params = new URLSearchParams({ targetIncidentId, category });
+    return apiRequest(`/api/admin/resources/reallocation-candidates?${params.toString()}`);
+  }, []);
+
+  const adminReallocateResource = useCallback(
+    async (payload) => {
+      const res = await apiRequest('/api/admin/resources/reallocate', {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, confirmed: true }),
+      });
+      await refreshData({ silent: true });
+      return res;
     },
     [refreshData],
   );
@@ -290,6 +353,12 @@ export function CrisisProvider({ children }) {
         adminUpdateAssignment,
         adminCreateResource,
         adminUpdateResource,
+        adminDeleteResource,
+        adminGetResourceHistory,
+        adminReserveResource,
+        adminSetResourceRequirement,
+        adminGetReallocationCandidates,
+        adminReallocateResource,
         adminCreateShelter,
         adminUpdateShelter,
         adminCreateTeam,

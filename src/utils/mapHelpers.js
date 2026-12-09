@@ -2,6 +2,45 @@ import L from 'leaflet';
 
 export const PUNE_CENTER = [18.5204, 73.8567];
 
+export const RESOURCE_CATEGORIES = {
+  'Medical Resources': [
+    'Ambulances',
+    'Advanced life support ambulances',
+    'Basic life support ambulances',
+    'Medical response vehicles',
+    'First-aid teams',
+    'Medical personnel',
+  ],
+  'Fire and Rescue': [
+    'Fire engines',
+    'Fire response vehicles',
+    'Rescue vehicles',
+    'Firefighting equipment',
+    'Rescue equipment',
+  ],
+  'Police and Security': [
+    'Police response vehicles',
+    'Patrol units',
+    'Traffic management units',
+    'Security response teams',
+  ],
+  'Disaster Response': [
+    'Flood rescue boats',
+    'Disaster response vehicles',
+    'Emergency shelters',
+    'Water supply units',
+    'Food distribution units',
+    'Temporary relief equipment',
+  ],
+  'Human Resources': [
+    'Medical volunteers',
+    'First-aid volunteers',
+    'Rescue volunteers',
+    'Disaster response teams',
+    'Other registered emergency personnel',
+  ],
+};
+
 export const DARK_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 export const DARK_TILE_ATTRIBUTION =
@@ -221,6 +260,43 @@ export function createUserLocationIcon() {
       <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
         <span class="aegis-pulse-ring" style="position:absolute;width:24px;height:24px;border-radius:9999px;background:#38bdf8;opacity:0.45;"></span>
         <span style="position:relative;width:13px;height:13px;border-radius:9999px;background:#0ea5e9;border:2.5px solid #ffffff;box-shadow:0 0 10px #38bdf8;"></span>
+      </div>
+    `,
+  });
+}
+
+/** Category-distinct resource marker with status colors: Green=Available, Red=Deployed, Yellow=Reserved, Grey=Unavailable. */
+export function createCategoryResourceIcon(resourceCode, category, status) {
+  const statusColors = {
+    Available: { bg: '#059669', border: '#6ee7b7' },
+    Deployed: { bg: '#dc2626', border: '#fca5a5' },
+    'On Scene': { bg: '#dc2626', border: '#fca5a5' },
+    Reserved: { bg: '#ca8a04', border: '#fde047' },
+    Returning: { bg: '#2563eb', border: '#93c5fd' },
+    Unavailable: { bg: '#475569', border: '#cbd5e1' },
+  };
+  const palette = statusColors[status] || statusColors.Available;
+
+  const catLower = String(category || '').toLowerCase();
+  const catSymbol = catLower.includes('medical')
+    ? '✚'
+    : catLower.includes('fire')
+      ? '🔥'
+      : catLower.includes('police')
+        ? '★'
+        : catLower.includes('human')
+          ? '👤'
+          : '⛵';
+
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [78, 26],
+    iconAnchor: [39, 13],
+    popupAnchor: [0, -13],
+    html: `
+      <div style="display:inline-flex;align-items:center;gap:4px;background:${palette.bg};color:#ffffff;border:1.5px solid ${palette.border};border-radius:9999px;padding:2px 8px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.65);">
+        <span>${catSymbol}</span>
+        <span>${resourceCode}</span>
       </div>
     `,
   });

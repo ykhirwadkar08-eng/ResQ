@@ -167,29 +167,103 @@ export function listResources(db) {
     .map((r) => {
       const activeAsg = db
         .prepare(
-          `SELECT ra.incident_id, i.incident_code
+          `SELECT ra.id AS assignment_id, ra.incident_id, ra.team_id, ra.assignment_status,
+                  ra.distance_km, ra.eta_minutes, ra.assigned_at, ra.created_at AS asg_created_at,
+                  i.incident_code, i.title AS incident_title, i.location_name AS incident_location,
+                  i.admin_verified_severity, rt.team_code, rt.name AS team_name
            FROM resource_assignments ra
            JOIN incidents i ON i.id = ra.incident_id
+           LEFT JOIN response_teams rt ON rt.id = ra.team_id
            WHERE ra.resource_id = ? AND ra.assignment_status != 'Released'
            ORDER BY ra.created_at DESC LIMIT 1`,
         )
         .get(r.id);
 
+      let assignedSeverity = activeAsg?.admin_verified_severity || null;
+      if (activeAsg && !assignedSeverity) {
+        const asmt = db
+          .prepare('SELECT threat_level FROM incident_assessments WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1')
+          .get(activeAsg.incident_id);
+        assignedSeverity = asmt?.threat_level || 'MEDIUM';
+      }
+
       return {
         id: r.id,
+        resourceCode: r.unit_code,
         unitCode: r.unit_code,
+        name: r.name || `${r.unit_code} — ${r.station_name}`,
+        category: r.category || 'Medical Resources',
         type: r.type,
+        description: r.description || '',
+        quantity: r.quantity || 1,
         stationName: r.station_name,
+        location: r.station_name,
         status: r.status,
         lat: r.lat,
         lng: r.lng,
         contact: r.contact,
+        metadata: parseJsonSafe(r.metadata_json, {}),
         isDemo: Boolean(r.is_demo),
+        assignmentId: activeAsg?.assignment_id || null,
+        assignmentStatus: activeAsg?.assignment_status || null,
+        assignedAt: activeAsg?.assigned_at || activeAsg?.asg_created_at || null,
         assignedIncidentId: activeAsg?.incident_id || null,
         assignedIncidentCode: activeAsg?.incident_code || null,
+        assignedIncidentTitle: activeAsg?.incident_title || null,
+        assignedIncidentLocation: activeAsg?.incident_location || null,
+        assignedIncidentSeverity: assignedSeverity,
+        assignedTeamId: activeAsg?.team_id || null,
+        assignedTeamCode: activeAsg?.team_code || null,
+        assignedTeamName: activeAsg?.team_name || null,
+        createdAt: r.created_at || r.updated_at,
         updatedAt: r.updated_at,
       };
     });
+}
+
+export function computeResourceMetrics(db) {
+  const resources = db.prepare('SELECT status FROM resources').all();
+  const total = resources.length;
+  const available = resources.filter((r) => r.status === 'Available').length;
+  const deployed = resources.filter((r) => ['Deployed', 'On Scene'].includes(r.status)).length;
+  const reserved = resources.filter((r) => r.status === 'Reserved').length;
+  const unavailable = resources.filter((r) => r.status === 'Unavailable').length;
+  const returning = resources.filter((r) => r.status === 'Returning').length;
+  const operational = Math.max(0, total - unavailable);
+  const utilisationRate = operational > 0 ? Math.round((deployed / operational) * 100) : 0;
+
+  return {
+    total,
+    available,
+    deployed,
+    reserved,
+    unavailable,
+    returning,
+    utilisationRate,
+  };
+}
+
+export function listResourceRequirements(db) {
+  return db
+    .prepare(`
+      SELECT rr.*, i.incident_code, i.title AS incident_title, i.status AS incident_status
+      FROM resource_requirements rr
+      JOIN incidents i ON i.id = rr.incident_id
+      ORDER BY rr.updated_at DESC
+    `)
+    .all()
+    .map((row) => ({
+      id: row.id,
+      incidentId: row.incident_id,
+      incidentCode: row.incident_code,
+      incidentTitle: row.incident_title,
+      incidentStatus: row.incident_status,
+      resourceCategory: row.resource_category,
+      requiredQuantity: row.required_quantity,
+      assignedQuantity: row.assigned_quantity,
+      shortageQuantity: row.shortage_quantity,
+      updatedAt: row.updated_at,
+    }));
 }
 
 export function listResponseTeams(db) {

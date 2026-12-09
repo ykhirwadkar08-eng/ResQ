@@ -5,11 +5,11 @@ import { estimateTravelMinutes, haversineDistanceKm } from '../../utils/mapHelpe
 import ThreatBadge, { getEffectiveThreat } from '../common/ThreatBadge';
 
 const CATEGORY_UNIT_MATCH = {
-  Fire: 'Fire Truck',
-  Medical: 'Ambulance',
-  Accident: 'Ambulance',
-  Flood: 'Rescue Squad',
-  Other: 'Rescue Squad',
+  Fire: 'Fire and Rescue',
+  Medical: 'Medical Resources',
+  Accident: 'Medical Resources',
+  Flood: 'Disaster Response',
+  Other: 'Police and Security',
 };
 
 export default function EmergencyDispatchView({ initialIncidentId = '' }) {
@@ -48,12 +48,12 @@ export default function EmergencyDispatchView({ initialIncidentId = '' }) {
 
   const rankedUnits = useMemo(() => {
     if (!selectedIncident) return [];
-    const preferred = CATEGORY_UNIT_MATCH[selectedIncident.category] || 'Ambulance';
+    const preferred = CATEGORY_UNIT_MATCH[selectedIncident.category] || 'Medical Resources';
     return resources
       .map((u) => {
         const distKm = haversineDistanceKm(selectedIncident.lat, selectedIncident.lng, u.lat, u.lng);
         const etaMin = estimateTravelMinutes(distKm);
-        const typeMatch = u.type === preferred;
+        const typeMatch = u.category === preferred;
         return { ...u, distKm, etaMin, typeMatch };
       })
       .sort((a, b) => {
@@ -190,15 +190,19 @@ export default function EmergencyDispatchView({ initialIncidentId = '' }) {
                       </div>
                     </div>
 
-                    {unit.status === 'Available' ? (
+                    {unit.status === 'Available' ||
+                    (unit.status === 'Reserved' &&
+                      unit.assignedIncidentId === selectedIncident.id) ? (
                       <button
                         type="button"
                         disabled={busyId === unit.unitCode}
-                        onClick={() => handleDispatch({ resourceId: unit.id }, unit.unitCode)}
+                        onClick={() => handleDispatch({ resourceIds: [unit.id] }, unit.unitCode)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
                       >
                         <Send className="h-3.5 w-3.5" />
-                        <span>Authorize Dispatch</span>
+                        <span>
+                          {unit.status === 'Reserved' ? 'Deploy Reserved' : 'Authorize Dispatch'}
+                        </span>
                       </button>
                     ) : (
                       <span className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-semibold text-amber-300">

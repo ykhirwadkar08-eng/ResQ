@@ -109,13 +109,21 @@ function initSchema(db) {
     CREATE TABLE IF NOT EXISTS resources (
       id TEXT PRIMARY KEY,
       unit_code TEXT UNIQUE NOT NULL,
-      type TEXT NOT NULL CHECK (type IN ('Ambulance', 'Fire Truck', 'Rescue Squad', 'Medical Supply', 'Police Unit')),
+      name TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Medical Resources',
+      type TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
       station_name TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'Available' CHECK (status IN ('Available', 'Deployed', 'On Scene', 'Unavailable')),
+      status TEXT NOT NULL DEFAULT 'Available' CHECK (
+        status IN ('Available', 'Reserved', 'Deployed', 'On Scene', 'Returning', 'Unavailable')
+      ),
       lat REAL NOT NULL,
       lng REAL NOT NULL,
       contact TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
       is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
 
@@ -155,12 +163,36 @@ function initSchema(db) {
       volunteer_id TEXT REFERENCES volunteers(id) ON DELETE SET NULL,
       assigned_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
       assignment_status TEXT NOT NULL DEFAULT 'Dispatched' CHECK (
-        assignment_status IN ('Dispatched', 'Responding', 'On Scene', 'Released')
+        assignment_status IN ('Reserved', 'Dispatched', 'Responding', 'On Scene', 'Returning', 'Released')
       ),
       distance_km REAL,
       eta_minutes INTEGER,
+      notes TEXT NOT NULL DEFAULT '',
+      assigned_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       released_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS resource_status_history (
+      id TEXT PRIMARY KEY,
+      resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+      previous_status TEXT,
+      new_status TEXT NOT NULL,
+      changed_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      changed_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS resource_requirements (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+      resource_category TEXT NOT NULL,
+      required_quantity INTEGER NOT NULL CHECK (required_quantity >= 0),
+      assigned_quantity INTEGER NOT NULL DEFAULT 0,
+      shortage_quantity INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(incident_id, resource_category)
     );
 
     CREATE TABLE IF NOT EXISTS shelters (
@@ -216,9 +248,97 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_assessments_incident ON incident_assessments(incident_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_updates_incident ON incident_updates(incident_id, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_assignments_incident ON resource_assignments(incident_id, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_active_resource_assignment
+      ON resource_assignments(resource_id)
+      WHERE resource_id IS NOT NULL AND assignment_status != 'Released';
+    CREATE INDEX IF NOT EXISTS idx_resource_history_res ON resource_status_history(resource_id, changed_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_resource_req_inc ON resource_requirements(incident_id);
     CREATE INDEX IF NOT EXISTS idx_alerts_created ON emergency_alerts(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
   `);
+
+  migrateExistingResourceTables(db);
+}
+
+function migrateExistingResourceTables(db) {
+  const cols = db.prepare('PRAGMA table_info(resources)').all().map((c) => c.name);
+  if (!cols.includes('category')) {
+    // Recreate resources & resource_assignments if upgrading from pre-Phase-2 schema without CHECK conflicts
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE resources_new (
+        id TEXT PRIMARY KEY,
+        unit_code TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'Medical Resources',
+        type TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+        station_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Available' CHECK (
+          status IN ('Available', 'Reserved', 'Deployed', 'On Scene', 'Returning', 'Unavailable')
+        ),
+        lat REAL NOT NULL,
+        lng REAL NOT NULL,
+        contact TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO resources_new (id, unit_code, name, category, type, station_name, status, lat, lng, contact, is_demo, created_at, updated_at)
+      SELECT
+        id,
+        unit_code,
+        unit_code || ' — ' || station_name,
+        CASE
+          WHEN type IN ('Ambulance', 'Medical Supply') THEN 'Medical Resources'
+          WHEN type = 'Fire Truck' THEN 'Fire and Rescue'
+          WHEN type = 'Police Unit' THEN 'Police and Security'
+          ELSE 'Disaster Response'
+        END,
+        type,
+        station_name,
+        status,
+        lat,
+        lng,
+        contact,
+        is_demo,
+        updated_at,
+        updated_at
+      FROM resources;
+      DROP TABLE resources;
+      ALTER TABLE resources_new RENAME TO resources;
+
+      CREATE TABLE resource_assignments_new (
+        id TEXT PRIMARY KEY,
+        incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+        resource_id TEXT REFERENCES resources(id) ON DELETE SET NULL,
+        team_id TEXT REFERENCES response_teams(id) ON DELETE SET NULL,
+        volunteer_id TEXT REFERENCES volunteers(id) ON DELETE SET NULL,
+        assigned_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+        assignment_status TEXT NOT NULL DEFAULT 'Dispatched' CHECK (
+          assignment_status IN ('Reserved', 'Dispatched', 'Responding', 'On Scene', 'Returning', 'Released')
+        ),
+        distance_km REAL,
+        eta_minutes INTEGER,
+        notes TEXT NOT NULL DEFAULT '',
+        assigned_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        released_at TEXT
+      );
+      INSERT INTO resource_assignments_new (id, incident_id, resource_id, team_id, volunteer_id, assigned_by, assignment_status, distance_km, eta_minutes, assigned_at, created_at, released_at)
+      SELECT id, incident_id, resource_id, team_id, volunteer_id, assigned_by, assignment_status, distance_km, eta_minutes, created_at, created_at, released_at
+      FROM resource_assignments;
+      DROP TABLE resource_assignments;
+      ALTER TABLE resource_assignments_new RENAME TO resource_assignments;
+      CREATE INDEX IF NOT EXISTS idx_assignments_incident ON resource_assignments(incident_id, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_active_resource_assignment
+        ON resource_assignments(resource_id)
+        WHERE resource_id IS NOT NULL AND assignment_status != 'Released';
+      PRAGMA foreign_keys = ON;
+    `);
+  }
 }
 
 function seedIfEmpty(db) {
@@ -272,23 +392,25 @@ function seedIfEmpty(db) {
     insertShelter.run(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], JSON.stringify(s[8]), s[9], s[10], now);
   }
 
-  // Seed Resources (demo data)
+  // Seed Resources (demo data across all 5 resource categories)
   const insertResource = db.prepare(`
-    INSERT INTO resources (id, unit_code, type, station_name, status, lat, lng, contact, is_demo, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    INSERT INTO resources (id, unit_code, name, category, type, description, quantity, station_name, status, lat, lng, contact, metadata_json, is_demo, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
   `);
   const seedResources = [
-    ['res-1', 'AMB-01', 'Ambulance', 'Deenanath Mangeshkar EMS Base', 'On Scene', 18.5029, 73.8325, '+91 20 4015 1000'],
-    ['res-2', 'AMB-02', 'Ambulance', 'Ruby Hall Trauma Unit', 'Deployed', 18.5335, 73.8772, '+91 20 6645 5100'],
-    ['res-3', 'AMB-03', 'Ambulance', 'Sassoon General Rapid Response', 'Available', 18.5261, 73.8712, '+91 20 2612 8000'],
-    ['res-4', 'FT-01', 'Fire Truck', 'Kothrud Fire Station (PMRDA)', 'On Scene', 18.5048, 73.8126, '101'],
-    ['res-5', 'FT-02', 'Fire Truck', 'Kasba Peth Central Fire HQ', 'Available', 18.5204, 73.8567, '101'],
-    ['res-6', 'FT-03', 'Fire Truck', 'Hadapsar Industrial Fire Post', 'Available', 18.5015, 73.9384, '101'],
-    ['res-7', 'NDRF-01', 'Rescue Squad', 'Aundh Flood & Urban Rescue Team', 'Available', 18.558, 73.8075, '1078'],
-    ['res-8', 'NDRF-02', 'Rescue Squad', 'Viman Nagar Rapid Extraction Squad', 'Available', 18.5679, 73.9143, '1078'],
+    ['res-1', 'AMB-01', 'Deenanath ALS Ambulance 01', 'Medical Resources', 'Advanced life support ambulances', 'ALS cardiac/trauma ambulance', 1, 'Deenanath Mangeshkar EMS Base', 'Deployed', 18.5029, 73.8325, '+91 20 4015 1000', { vehicleCode: 'MH-12-EM-1001', equipment: 'Ventilator, Defibrillator' }],
+    ['res-2', 'AMB-02', 'Ruby Hall ALS Ambulance 02', 'Medical Resources', 'Advanced life support ambulances', 'Rapid response trauma ambulance', 1, 'Ruby Hall Trauma Unit', 'Deployed', 18.5335, 73.8772, '+91 20 6645 5100', { vehicleCode: 'MH-12-EM-1002', equipment: 'Oxygen, Stretcher, ALS Kit' }],
+    ['res-3', 'AMB-03', 'Sassoon BLS Ambulance 03', 'Medical Resources', 'Basic life support ambulances', 'Basic life support transport unit', 1, 'Sassoon General Rapid Response', 'Available', 18.5261, 73.8712, '+91 20 2612 8000', { vehicleCode: 'MH-12-EM-1003', equipment: 'First-aid, Oxygen' }],
+    ['res-4', 'FT-01', 'Kothrud Fire Engine FT-01', 'Fire and Rescue', 'Fire engines', 'Heavy foam & water tender', 1, 'Kothrud Fire Station (PMRDA)', 'Deployed', 18.5048, 73.8126, '101', { vehicleCode: 'MH-12-FR-2001', equipment: '4500L Water Tank, Foam' }],
+    ['res-5', 'FT-02', 'Kasba Peth Fire Engine FT-02', 'Fire and Rescue', 'Fire engines', 'Central hydraulic ladder fire engine', 1, 'Kasba Peth Central Fire HQ', 'Available', 18.5204, 73.8567, '101', { vehicleCode: 'MH-12-FR-2002', equipment: '32m Ladder, Thermal Cam' }],
+    ['res-6', 'FT-03', 'Hadapsar Hazmat Fire Unit FT-03', 'Fire and Rescue', 'Fire response vehicles', 'Industrial chemical & foam tender', 1, 'Hadapsar Industrial Fire Post', 'Available', 18.5015, 73.9384, '101', { vehicleCode: 'MH-12-FR-2003', equipment: 'Dry Chemical, Hazmat Suits' }],
+    ['res-7', 'NDRF-01', 'Aundh Flood Rescue Boat & Squad', 'Disaster Response', 'Flood rescue boats', 'Inflatable swiftwater boat & extraction squad', 2, 'Aundh Flood & Urban Rescue Team', 'Available', 18.558, 73.8075, '1078', { vehicleCode: 'NDRF-BOAT-01', equipment: 'Life Vests, Rope Launchers' }],
+    ['res-8', 'NDRF-02', 'Viman Nagar Disaster Response Unit', 'Disaster Response', 'Disaster response vehicles', 'Urban search & structural shoring van', 1, 'Viman Nagar Rapid Extraction Squad', 'Available', 18.5679, 73.9143, '1078', { vehicleCode: 'NDRF-VAN-02', equipment: 'Hydraulic Cutters, Lighting' }],
+    ['res-9', 'POL-01', 'Shivajinagar Traffic & Patrol Unit', 'Police and Security', 'Traffic management units', 'Highway & junction diversion patrol', 1, 'Shivajinagar Traffic HQ', 'Available', 18.5308, 73.8475, '112', { vehicleCode: 'MH-12-PC-401', equipment: 'Barricades, PA System' }],
+    ['res-10', 'MED-TEAM-04', 'Pune First-Aid Rapid Team', 'Human Resources', 'First-aid volunteers', 'Certified EMT & Red Cross volunteers', 6, 'Deccan Gymkhana Staging Point', 'Available', 18.5158, 73.8415, '+91 98220 55110', { skills: ['Triage', 'CPR'], certifications: ['NDMA BLS'] }],
   ];
   for (const r of seedResources) {
-    insertResource.run(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], now);
+    insertResource.run(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], JSON.stringify(r[12]), now, now);
   }
 
   // Seed Response Teams
@@ -578,12 +700,31 @@ function seedIfEmpty(db) {
 
   // Seed Resource Assignments
   const insertAssign = db.prepare(`
-    INSERT INTO resource_assignments (id, incident_id, resource_id, team_id, volunteer_id, assigned_by, assignment_status, distance_km, eta_minutes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO resource_assignments (id, incident_id, resource_id, team_id, volunteer_id, assigned_by, assignment_status, distance_km, eta_minutes, notes, assigned_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertAssign.run('asg-1', 'inc-101', 'res-4', 'tm-1', null, adminId, 'On Scene', 0.6, 3, minutesAgo(36));
-  insertAssign.run('asg-2', 'inc-101', 'res-1', null, null, adminId, 'On Scene', 2.7, 7, minutesAgo(35));
-  insertAssign.run('asg-3', 'inc-103', 'res-2', 'tm-2', 'vol-3', adminId, 'Dispatched', 1.8, 5, minutesAgo(14));
+  insertAssign.run('asg-1', 'inc-101', 'res-4', 'tm-1', null, adminId, 'On Scene', 0.6, 3, 'Initial fire suppression deployment', minutesAgo(36), minutesAgo(36));
+  insertAssign.run('asg-2', 'inc-101', 'res-1', null, null, adminId, 'On Scene', 2.7, 7, 'Trauma EMS standby', minutesAgo(35), minutesAgo(35));
+  insertAssign.run('asg-3', 'inc-103', 'res-2', 'tm-2', 'vol-3', adminId, 'Dispatched', 1.8, 5, 'Marathon heatstroke triage', minutesAgo(14), minutesAgo(14));
+
+  // Seed Configurable Incident Resource Requirements (Part 8)
+  const insertReq = db.prepare(`
+    INSERT INTO resource_requirements (id, incident_id, resource_category, required_quantity, assigned_quantity, shortage_quantity, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertReq.run('req-1', 'inc-101', 'Fire and Rescue', 2, 1, 1, now, now);
+  insertReq.run('req-2', 'inc-101', 'Medical Resources', 1, 1, 0, now, now);
+  insertReq.run('req-3', 'inc-102', 'Disaster Response', 1, 0, 1, now, now);
+  insertReq.run('req-4', 'inc-103', 'Medical Resources', 2, 1, 1, now, now);
+
+  // Seed Resource Status History
+  const insertHist = db.prepare(`
+    INSERT INTO resource_status_history (id, resource_id, previous_status, new_status, changed_by, reason, changed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertHist.run('rhist-1', 'res-4', 'Available', 'Deployed', adminId, 'Dispatched to INC-101', minutesAgo(36));
+  insertHist.run('rhist-2', 'res-1', 'Available', 'Deployed', adminId, 'Dispatched to INC-101', minutesAgo(35));
+  insertHist.run('rhist-3', 'res-2', 'Available', 'Deployed', adminId, 'Dispatched to INC-103', minutesAgo(14));
 
   // Seed Emergency Alerts
   const insertAlert = db.prepare(`

@@ -11,8 +11,10 @@ import { broadcastEvent } from '../realtime.js';
 import {
   computeDashboardMetrics,
   computeHazardZones,
+  computeResourceMetrics,
   listAlerts,
   listEnrichedIncidents,
+  listResourceRequirements,
   listResources,
   listResponseTeams,
   listShelters,
@@ -20,8 +22,17 @@ import {
   logActivity,
   serializeAssessment,
 } from '../repositories/crisisRepo.js';
+import {
+  computeShortageWarnings,
+  dispatchResourcesTransaction,
+  findReallocationCandidates,
+  reallocateResourceTransaction,
+  recordStatusHistory,
+  reserveResourceTransaction,
+  syncIncidentRequirements,
+  transitionResourceStatusTransaction,
+} from '../services/resourceService.js';
 import { sendSmsBroadcast } from '../services/smsService.js';
-import { estimateTravelMinutes, haversineKm } from '../utils/geo.js';
 
 const router = express.Router();
 
@@ -59,6 +70,9 @@ router.get('/bootstrap', (_req, res) => {
   res.json({
     incidents,
     resources: listResources(db),
+    resourceMetrics: computeResourceMetrics(db),
+    resourceRequirements: listResourceRequirements(db),
+    shortageWarnings: computeShortageWarnings(db),
     responseTeams: listResponseTeams(db),
     volunteers: listVolunteers(db, { includeContact: true }),
     shelters: listShelters(db),
@@ -135,20 +149,52 @@ router.patch('/incidents/:id', (req, res) => {
     );
   }
 
-  // If resolved or rejected, release active resource/team/volunteer assignments
+  // On resolution: only release resources explicitly confirmed in releaseResourceIds;
+  // unconfirmed active resources transition to Returning so an admin confirms release.
   if (nextStatus === 'RESOLVED' || nextStatus === 'REJECTED') {
     const activeAssignments = db
       .prepare("SELECT * FROM resource_assignments WHERE incident_id = ? AND assignment_status != 'Released'")
       .all(existing.id);
 
+    const confirmedReleaseSet = Array.isArray(body.releaseResourceIds)
+      ? new Set(body.releaseResourceIds)
+      : nextStatus === 'REJECTED'
+        ? null // Rejected reports release all
+        : new Set();
+
     for (const asg of activeAssignments) {
-      db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE id = ?").run(
-        now,
-        asg.id,
-      );
-      if (asg.resource_id) {
-        db.prepare("UPDATE resources SET status = 'Available', updated_at = ? WHERE id = ?").run(now, asg.resource_id);
+      const shouldReleaseResource =
+        !asg.resource_id || confirmedReleaseSet === null || confirmedReleaseSet.has(asg.resource_id);
+
+      if (shouldReleaseResource) {
+        db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE id = ?").run(
+          now,
+          asg.id,
+        );
+        if (asg.resource_id) {
+          const prevRes = db.prepare('SELECT status FROM resources WHERE id = ?').get(asg.resource_id);
+          db.prepare("UPDATE resources SET status = 'Available', updated_at = ? WHERE id = ?").run(now, asg.resource_id);
+          recordStatusHistory(db, {
+            resourceId: asg.resource_id,
+            previousStatus: prevRes?.status,
+            newStatus: 'Available',
+            userId: req.user.sub,
+            reason: `Confirmed release on ${existing.incident_code} ${nextStatus}`,
+          });
+        }
+      } else if (asg.resource_id) {
+        db.prepare("UPDATE resource_assignments SET assignment_status = 'Returning' WHERE id = ?").run(asg.id);
+        const prevRes = db.prepare('SELECT status FROM resources WHERE id = ?').get(asg.resource_id);
+        db.prepare("UPDATE resources SET status = 'Returning', updated_at = ? WHERE id = ?").run(now, asg.resource_id);
+        recordStatusHistory(db, {
+          resourceId: asg.resource_id,
+          previousStatus: prevRes?.status,
+          newStatus: 'Returning',
+          userId: req.user.sub,
+          reason: `${existing.incident_code} resolved; awaiting admin release confirmation`,
+        });
       }
+
       if (asg.team_id) {
         db.prepare("UPDATE response_teams SET status = 'Available', updated_at = ? WHERE id = ?").run(now, asg.team_id);
       }
@@ -156,6 +202,7 @@ router.patch('/incidents/:id', (req, res) => {
         db.prepare("UPDATE volunteers SET availability = 'Available', updated_at = ? WHERE id = ?").run(now, asg.volunteer_id);
       }
     }
+    syncIncidentRequirements(db, existing.id);
 
     if (nextStatus === 'RESOLVED') {
       db.prepare(`
@@ -295,121 +342,33 @@ router.post('/incidents/:id/reassess', async (req, res) => {
 });
 
 router.post('/dispatch', (req, res) => {
-  const { incidentId, resourceId, teamId, volunteerId } = req.body || {};
-  if (!incidentId || (!resourceId && !teamId && !volunteerId)) {
-    return res.status(400).json({ error: 'incidentId and at least one resourceId, teamId, or volunteerId are required.' });
+  const { incidentId, resourceId, resourceIds, teamId, volunteerId, notes } = req.body || {};
+  const normalizedResourceIds = Array.isArray(resourceIds)
+    ? resourceIds.filter(Boolean)
+    : resourceId
+      ? [resourceId]
+      : [];
+
+  if (!incidentId || (normalizedResourceIds.length === 0 && !teamId && !volunteerId)) {
+    return res.status(400).json({ error: 'incidentId and at least one resource, team, or volunteer are required.' });
   }
 
   const db = getDb();
-  const incident = db.prepare('SELECT * FROM incidents WHERE id = ?').get(incidentId);
-  if (!incident) {
-    return res.status(404).json({ error: 'Incident not found.' });
+  try {
+    const result = dispatchResourcesTransaction(db, {
+      incidentId,
+      resourceIds: normalizedResourceIds,
+      teamId: teamId || null,
+      volunteerId: volunteerId || null,
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      user: req.user,
+    });
+    broadcastEvent('dispatch:created', { incidentId, assignmentId: result.assignmentId });
+    broadcastEvent('resource:updated', { incidentId });
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
   }
-  if (['RESOLVED', 'REJECTED'].includes(incident.status)) {
-    return res.status(400).json({ error: 'Cannot dispatch to a resolved or rejected incident.' });
-  }
-  if (!['VERIFIED', 'DISPATCHED', 'RESPONDING'].includes(incident.status)) {
-    return res.status(400).json({ error: 'Incident must be verified by an administrator before dispatch.' });
-  }
-
-  const now = new Date().toISOString();
-  let distanceKm = null;
-  let etaMinutes = null;
-  const dispatchedLabels = [];
-
-  if (resourceId) {
-    const resource = db.prepare('SELECT * FROM resources WHERE id = ?').get(resourceId);
-    if (!resource || resource.status !== 'Available') {
-      return res.status(409).json({ error: 'Selected emergency unit is not available for dispatch.' });
-    }
-    distanceKm = Number(haversineKm(incident.lat, incident.lng, resource.lat, resource.lng).toFixed(2));
-    etaMinutes = estimateTravelMinutes(distanceKm);
-    db.prepare("UPDATE resources SET status = 'Deployed', updated_at = ? WHERE id = ?").run(now, resourceId);
-    dispatchedLabels.push(resource.unit_code);
-  }
-
-  if (teamId) {
-    const team = db.prepare('SELECT * FROM response_teams WHERE id = ?').get(teamId);
-    if (!team || team.status !== 'Available') {
-      return res.status(409).json({ error: 'Selected response team is not available.' });
-    }
-    if (distanceKm === null) {
-      distanceKm = Number(haversineKm(incident.lat, incident.lng, team.lat, team.lng).toFixed(2));
-      etaMinutes = estimateTravelMinutes(distanceKm);
-    }
-    db.prepare("UPDATE response_teams SET status = 'Assigned', updated_at = ? WHERE id = ?").run(now, teamId);
-    dispatchedLabels.push(team.team_code);
-  }
-
-  if (volunteerId) {
-    const volunteer = db.prepare('SELECT * FROM volunteers WHERE id = ?').get(volunteerId);
-    if (!volunteer || volunteer.availability !== 'Available') {
-      return res.status(409).json({ error: 'Selected volunteer is not available.' });
-    }
-    if (distanceKm === null) {
-      distanceKm = Number(haversineKm(incident.lat, incident.lng, volunteer.lat, volunteer.lng).toFixed(2));
-      etaMinutes = estimateTravelMinutes(distanceKm, 18);
-    }
-    db.prepare("UPDATE volunteers SET availability = 'Assigned', updated_at = ? WHERE id = ?").run(now, volunteerId);
-    dispatchedLabels.push(volunteer.full_name);
-  }
-
-  const asgId = `asg-${crypto.randomUUID().slice(0, 8)}`;
-  db.prepare(`
-    INSERT INTO resource_assignments (
-      id, incident_id, resource_id, team_id, volunteer_id, assigned_by,
-      assignment_status, distance_km, eta_minutes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'Dispatched', ?, ?, ?)
-  `).run(
-    asgId,
-    incident.id,
-    resourceId || null,
-    teamId || null,
-    volunteerId || null,
-    req.user.sub,
-    distanceKm,
-    etaMinutes,
-    now,
-  );
-
-  if (incident.status === 'VERIFIED') {
-    db.prepare("UPDATE incidents SET status = 'DISPATCHED', updated_at = ? WHERE id = ?").run(now, incident.id);
-    db.prepare(`
-      INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
-      VALUES (?, ?, 'DISPATCHED', ?, ?, ?, ?)
-    `).run(
-      `upd-${crypto.randomUUID().slice(0, 8)}`,
-      incident.id,
-      `Authorized dispatch: ${dispatchedLabels.join(', ')}${etaMinutes ? ` (ETA ~${etaMinutes} min)` : ''}`,
-      req.user.sub,
-      req.user.role,
-      now,
-    );
-  } else {
-    db.prepare(`
-      INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      `upd-${crypto.randomUUID().slice(0, 8)}`,
-      incident.id,
-      incident.status,
-      `Additional unit assigned: ${dispatchedLabels.join(', ')}`,
-      req.user.sub,
-      req.user.role,
-      now,
-    );
-  }
-
-  logActivity(db, {
-    actor: req.user,
-    action: 'DISPATCH_AUTHORIZED',
-    entityType: 'resource_assignment',
-    entityId: asgId,
-    details: { incidentCode: incident.incident_code, assigned: dispatchedLabels, distanceKm, etaMinutes },
-  });
-
-  broadcastEvent('dispatch:created', { incidentId: incident.id, assignmentId: asgId });
-  return res.status(201).json({ assignmentId: asgId, distanceKm, etaMinutes });
 });
 
 router.patch('/assignments/:id', (req, res) => {
@@ -419,7 +378,7 @@ router.patch('/assignments/:id', (req, res) => {
     return res.status(404).json({ error: 'Assignment not found.' });
   }
   const nextStatus = req.body?.status;
-  if (!['Dispatched', 'Responding', 'On Scene', 'Released'].includes(nextStatus)) {
+  if (!['Reserved', 'Dispatched', 'Responding', 'On Scene', 'Returning', 'Released'].includes(nextStatus)) {
     return res.status(400).json({ error: 'Invalid assignment status.' });
   }
 
@@ -431,9 +390,27 @@ router.patch('/assignments/:id', (req, res) => {
   );
 
   if (asg.resource_id) {
+    const prevRes = db.prepare('SELECT status, unit_code FROM resources WHERE id = ?').get(asg.resource_id);
     const resStatus =
-      nextStatus === 'Released' ? 'Available' : nextStatus === 'On Scene' ? 'On Scene' : 'Deployed';
+      nextStatus === 'Released'
+        ? 'Available'
+        : nextStatus === 'Returning'
+          ? 'Returning'
+          : nextStatus === 'Reserved'
+            ? 'Reserved'
+            : nextStatus === 'On Scene'
+              ? 'On Scene'
+              : 'Deployed';
     db.prepare('UPDATE resources SET status = ?, updated_at = ? WHERE id = ?').run(resStatus, now, asg.resource_id);
+    if (prevRes && prevRes.status !== resStatus) {
+      recordStatusHistory(db, {
+        resourceId: asg.resource_id,
+        previousStatus: prevRes.status,
+        newStatus: resStatus,
+        userId: req.user.sub,
+        reason: `Deployment updated to ${nextStatus}`,
+      });
+    }
   }
   if (asg.team_id) {
     const teamStatus =
@@ -445,23 +422,36 @@ router.patch('/assignments/:id', (req, res) => {
     db.prepare('UPDATE volunteers SET availability = ?, updated_at = ? WHERE id = ?').run(volAvail, now, asg.volunteer_id);
   }
 
-  if (nextStatus === 'Responding' || nextStatus === 'On Scene') {
-    const inc = db.prepare('SELECT * FROM incidents WHERE id = ?').get(asg.incident_id);
-    if (inc && inc.status === 'DISPATCHED') {
-      db.prepare("UPDATE incidents SET status = 'RESPONDING', updated_at = ? WHERE id = ?").run(now, inc.id);
-      db.prepare(`
-        INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
-        VALUES (?, ?, 'RESPONDING', ?, ?, ?, ?)
-      `).run(
-        `upd-${crypto.randomUUID().slice(0, 8)}`,
-        inc.id,
-        `Assigned responders marked ${nextStatus}`,
-        req.user.sub,
-        req.user.role,
-        now,
-      );
-    }
+  const inc = db.prepare('SELECT * FROM incidents WHERE id = ?').get(asg.incident_id);
+  if (inc && (nextStatus === 'Responding' || nextStatus === 'On Scene') && inc.status === 'DISPATCHED') {
+    db.prepare("UPDATE incidents SET status = 'RESPONDING', updated_at = ? WHERE id = ?").run(now, inc.id);
+    db.prepare(`
+      INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
+      VALUES (?, ?, 'RESPONDING', ?, ?, ?, ?)
+    `).run(
+      `upd-${crypto.randomUUID().slice(0, 8)}`,
+      inc.id,
+      `Assigned responders marked ${nextStatus}`,
+      req.user.sub,
+      req.user.role,
+      now,
+    );
+  } else if (inc && nextStatus === 'Released') {
+    db.prepare(`
+      INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `upd-${crypto.randomUUID().slice(0, 8)}`,
+      inc.id,
+      inc.status,
+      'Assigned resource confirmed released back to Available pool',
+      req.user.sub,
+      req.user.role,
+      now,
+    );
   }
+
+  syncIncidentRequirements(db, asg.incident_id);
 
   logActivity(db, {
     actor: req.user,
@@ -475,26 +465,100 @@ router.patch('/assignments/:id', (req, res) => {
   return res.json({ ok: true });
 });
 
-// Resource CRUD
+// Resource CRUD, History, Reserve, Requirements & Reallocation
 router.post('/resources', (req, res) => {
-  const { unitCode, type, stationName, lat, lng, contact } = req.body || {};
-  if (!unitCode || !type || !stationName || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
-    return res.status(400).json({ error: 'unitCode, type, stationName, lat, and lng are required.' });
+  const body = req.body || {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const category = typeof body.category === 'string' ? body.category.trim() : '';
+  const type = typeof body.type === 'string' ? body.type.trim() : '';
+  const stationName = typeof (body.location ?? body.stationName) === 'string'
+    ? String(body.location ?? body.stationName).trim()
+    : '';
+  const quantity = body.quantity !== undefined ? Number(body.quantity) : 1;
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+
+  if (!name) {
+    return res.status(400).json({ error: 'Resource name cannot be empty.' });
   }
+  if (!category || !type) {
+    return res.status(400).json({ error: 'Resource category and type are required.' });
+  }
+  if (!stationName || !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    return res.status(400).json({ error: 'Valid location name and coordinates are required.' });
+  }
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return res.status(400).json({ error: 'Quantity must be a positive number.' });
+  }
+
   const db = getDb();
+  let unitCode = typeof (body.resourceCode ?? body.unitCode) === 'string'
+    ? String(body.resourceCode ?? body.unitCode).trim().toUpperCase()
+    : '';
+  if (!unitCode) {
+    const prefix = category
+      .replace(/[^A-Za-z]/g, '')
+      .slice(0, 3)
+      .toUpperCase() || 'RES';
+    unitCode = `${prefix}-${Math.floor(100 + Math.random() * 900)}`;
+  }
+
+  // Prevent duplicate resource registration by code or exact name+category+location
+  const dupCode = db.prepare('SELECT id FROM resources WHERE UPPER(unit_code) = ?').get(unitCode);
+  if (dupCode) {
+    return res.status(409).json({ error: `Resource ID ${unitCode} already exists.` });
+  }
+  const dupName = db
+    .prepare('SELECT id FROM resources WHERE LOWER(name) = ? AND LOWER(category) = ? AND LOWER(station_name) = ?')
+    .get(name.toLowerCase(), category.toLowerCase(), stationName.toLowerCase());
+  if (dupName) {
+    return res.status(409).json({ error: 'A duplicate resource with the same name, category, and location already exists.' });
+  }
+
+  const status = ['Available', 'Reserved', 'Unavailable'].includes(body.status) ? body.status : 'Available';
   const id = `res-${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
-  try {
-    db.prepare(`
-      INSERT INTO resources (id, unit_code, type, station_name, status, lat, lng, contact, is_demo, updated_at)
-      VALUES (?, ?, ?, ?, 'Available', ?, ?, ?, 0, ?)
-    `).run(id, String(unitCode).trim().toUpperCase(), type, stationName.trim(), Number(lat), Number(lng), contact || null, now);
-  } catch (err) {
-    return res.status(409).json({ error: err.message });
-  }
-  logActivity(db, { actor: req.user, action: 'RESOURCE_CREATED', entityType: 'resource', entityId: id, details: { unitCode } });
+
+  db.prepare(`
+    INSERT INTO resources (
+      id, unit_code, name, category, type, description, quantity, station_name,
+      status, lat, lng, contact, metadata_json, is_demo, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+  `).run(
+    id,
+    unitCode,
+    name,
+    category,
+    type,
+    typeof body.description === 'string' ? body.description.trim() : '',
+    Math.floor(quantity),
+    stationName,
+    status,
+    lat,
+    lng,
+    body.contact ? String(body.contact).trim() : null,
+    JSON.stringify(body.metadata && typeof body.metadata === 'object' ? body.metadata : {}),
+    now,
+    now,
+  );
+
+  recordStatusHistory(db, {
+    resourceId: id,
+    previousStatus: null,
+    newStatus: status,
+    userId: req.user.sub,
+    reason: 'Resource registered',
+  });
+
+  logActivity(db, {
+    actor: req.user,
+    action: 'RESOURCE_CREATED',
+    entityType: 'resource',
+    entityId: id,
+    details: { resourceCode: unitCode, name, category, type },
+  });
   broadcastEvent('resource:updated', { resourceId: id });
-  return res.status(201).json({ id });
+  return res.status(201).json({ id, resourceCode: unitCode });
 });
 
 router.patch('/resources/:id', (req, res) => {
@@ -504,31 +568,222 @@ router.patch('/resources/:id', (req, res) => {
 
   const body = req.body || {};
   const nextStatus = body.status ?? existing.status;
-  if (!['Available', 'Deployed', 'On Scene', 'Unavailable'].includes(nextStatus)) {
+  if (!['Available', 'Reserved', 'Deployed', 'On Scene', 'Returning', 'Unavailable'].includes(nextStatus)) {
     return res.status(400).json({ error: 'Invalid resource status.' });
   }
-  const now = new Date().toISOString();
-  db.prepare(`
-    UPDATE resources
-    SET station_name = ?, status = ?, lat = ?, lng = ?, contact = ?, updated_at = ?
-    WHERE id = ?
-  `).run(
-    body.stationName ?? existing.station_name,
-    nextStatus,
-    body.lat !== undefined ? Number(body.lat) : existing.lat,
-    body.lng !== undefined ? Number(body.lng) : existing.lng,
-    body.contact !== undefined ? body.contact : existing.contact,
-    now,
-    existing.id,
-  );
 
-  if (nextStatus === 'Available') {
-    db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE resource_id = ? AND assignment_status != 'Released'").run(now, existing.id);
+  try {
+    if (nextStatus !== existing.status) {
+      transitionResourceStatusTransaction(db, {
+        resourceId: existing.id,
+        nextStatus,
+        reason: typeof body.reason === 'string' ? body.reason.trim() : '',
+        resolutionAction: body.resolutionAction || null,
+        user: req.user,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const nextQty = body.quantity !== undefined ? Math.max(1, Math.floor(Number(body.quantity))) : existing.quantity;
+    db.prepare(`
+      UPDATE resources
+      SET name = ?, category = ?, type = ?, description = ?, quantity = ?,
+          station_name = ?, lat = ?, lng = ?, contact = ?, metadata_json = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name,
+      typeof body.category === 'string' && body.category.trim() ? body.category.trim() : existing.category,
+      typeof body.type === 'string' && body.type.trim() ? body.type.trim() : existing.type,
+      typeof body.description === 'string' ? body.description.trim() : existing.description,
+      nextQty,
+      typeof (body.location ?? body.stationName) === 'string' && String(body.location ?? body.stationName).trim()
+        ? String(body.location ?? body.stationName).trim()
+        : existing.station_name,
+      body.lat !== undefined ? Number(body.lat) : existing.lat,
+      body.lng !== undefined ? Number(body.lng) : existing.lng,
+      body.contact !== undefined ? body.contact : existing.contact,
+      body.metadata !== undefined ? JSON.stringify(body.metadata) : existing.metadata_json,
+      now,
+      existing.id,
+    );
+
+    broadcastEvent('resource:updated', { resourceId: existing.id });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message, ...(err.payload || {}) });
+  }
+});
+
+router.delete('/resources/:id', (req, res) => {
+  const db = getDb();
+  const existing = db.prepare('SELECT * FROM resources WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Resource not found.' });
+
+  const activeAsg = db
+    .prepare("SELECT id, incident_id FROM resource_assignments WHERE resource_id = ? AND assignment_status != 'Released'")
+    .get(existing.id);
+  if (activeAsg) {
+    return res.status(409).json({
+      error: `Cannot delete ${existing.unit_code} while it has an active assignment. Resolve or transfer the assignment first.`,
+    });
   }
 
-  logActivity(db, { actor: req.user, action: 'RESOURCE_UPDATED', entityType: 'resource', entityId: existing.id, details: { status: nextStatus } });
+  db.prepare('DELETE FROM resources WHERE id = ?').run(existing.id);
+  logActivity(db, {
+    actor: req.user,
+    action: 'RESOURCE_DELETED',
+    entityType: 'resource',
+    entityId: existing.id,
+    details: { resourceCode: existing.unit_code, name: existing.name },
+  });
   broadcastEvent('resource:updated', { resourceId: existing.id });
   return res.json({ ok: true });
+});
+
+router.get('/resources/:id/history', (req, res) => {
+  const db = getDb();
+  const resource = db.prepare('SELECT id FROM resources WHERE id = ?').get(req.params.id);
+  if (!resource) return res.status(404).json({ error: 'Resource not found.' });
+
+  const statusHistory = db
+    .prepare(`
+      SELECT rsh.*, p.email AS changed_by_email
+      FROM resource_status_history rsh
+      LEFT JOIN profiles p ON p.id = rsh.changed_by
+      WHERE rsh.resource_id = ?
+      ORDER BY rsh.changed_at DESC
+    `)
+    .all(req.params.id)
+    .map((h) => ({
+      id: h.id,
+      previousStatus: h.previous_status,
+      newStatus: h.new_status,
+      changedByEmail: h.changed_by_email || 'system',
+      reason: h.reason,
+      changedAt: h.changed_at,
+    }));
+
+  const assignmentHistory = db
+    .prepare(`
+      SELECT ra.*, i.incident_code, i.title AS incident_title, rt.team_code
+      FROM resource_assignments ra
+      JOIN incidents i ON i.id = ra.incident_id
+      LEFT JOIN response_teams rt ON rt.id = ra.team_id
+      WHERE ra.resource_id = ?
+      ORDER BY ra.created_at DESC
+    `)
+    .all(req.params.id)
+    .map((a) => ({
+      id: a.id,
+      incidentId: a.incident_id,
+      incidentCode: a.incident_code,
+      incidentTitle: a.incident_title,
+      teamCode: a.team_code,
+      assignmentStatus: a.assignment_status,
+      distanceKm: a.distance_km,
+      etaMinutes: a.eta_minutes,
+      assignedAt: a.assigned_at || a.created_at,
+      releasedAt: a.released_at,
+    }));
+
+  return res.json({ statusHistory, assignmentHistory });
+});
+
+router.post('/resources/:id/reserve', (req, res) => {
+  const { incidentId, notes } = req.body || {};
+  if (!incidentId) return res.status(400).json({ error: 'incidentId is required to reserve a resource.' });
+
+  const db = getDb();
+  try {
+    const result = reserveResourceTransaction(db, {
+      resourceId: req.params.id,
+      incidentId,
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      user: req.user,
+    });
+    broadcastEvent('resource:updated', { resourceId: req.params.id, incidentId });
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.put('/resource-requirements/:incidentId', (req, res) => {
+  const { resourceCategory, requiredQuantity } = req.body || {};
+  if (!resourceCategory || !Number.isFinite(Number(requiredQuantity)) || Number(requiredQuantity) < 0) {
+    return res.status(400).json({ error: 'resourceCategory and non-negative requiredQuantity are required.' });
+  }
+  const db = getDb();
+  const inc = db.prepare('SELECT id, incident_code FROM incidents WHERE id = ?').get(req.params.incidentId);
+  if (!inc) return res.status(404).json({ error: 'Incident not found.' });
+
+  const now = new Date().toISOString();
+  const qty = Math.floor(Number(requiredQuantity));
+  const existing = db
+    .prepare('SELECT id FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+    .get(inc.id, resourceCategory);
+
+  if (existing) {
+    db.prepare('UPDATE resource_requirements SET required_quantity = ?, updated_at = ? WHERE id = ?').run(
+      qty,
+      now,
+      existing.id,
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO resource_requirements (id, incident_id, resource_category, required_quantity, assigned_quantity, shortage_quantity, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+    `).run(`req-${crypto.randomUUID().slice(0, 8)}`, inc.id, resourceCategory, qty, qty, now, now);
+  }
+
+  syncIncidentRequirements(db, inc.id);
+  logActivity(db, {
+    actor: req.user,
+    action: 'RESOURCE_REQUIREMENT_SET',
+    entityType: 'resource_requirement',
+    entityId: inc.id,
+    details: { incidentCode: inc.incident_code, resourceCategory, requiredQuantity: qty },
+  });
+  broadcastEvent('resource:updated', { incidentId: inc.id });
+  return res.json({
+    resourceRequirements: listResourceRequirements(db),
+    shortageWarnings: computeShortageWarnings(db),
+  });
+});
+
+router.get('/resources/reallocation-candidates', (req, res) => {
+  const { targetIncidentId, category } = req.query;
+  if (!targetIncidentId || !category) {
+    return res.status(400).json({ error: 'targetIncidentId and category are required.' });
+  }
+  const db = getDb();
+  const candidates = findReallocationCandidates(db, {
+    targetIncidentId: String(targetIncidentId),
+    category: String(category),
+  });
+  return res.json({ candidates });
+});
+
+router.post('/resources/reallocate', (req, res) => {
+  const { resourceId, fromIncidentId, toIncidentId, reason, confirmed } = req.body || {};
+  if (!confirmed) {
+    return res.status(400).json({ error: 'Explicit administrator confirmation (confirmed: true) is required for reallocation.' });
+  }
+  const db = getDb();
+  try {
+    const result = reallocateResourceTransaction(db, {
+      resourceId,
+      fromIncidentId,
+      toIncidentId,
+      reason: typeof reason === 'string' ? reason.trim() : '',
+      user: req.user,
+    });
+    broadcastEvent('dispatch:created', { incidentId: toIncidentId });
+    broadcastEvent('resource:updated', { resourceId });
+    return res.json(result);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 // Shelter CRUD
