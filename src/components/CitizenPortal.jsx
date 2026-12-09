@@ -379,40 +379,6 @@ export default function CitizenPortal({ language = 'en' }) {
   const [trackedIncidentId, setTrackedIncidentId] = useState(() => incidents[0]?.id || '');
   const [trackerSearch, setTrackerSearch] = useState('');
   const [showGuide, setShowGuide] = useState(true);
-  const [isListening, setIsListening] = useState(false);
-  const [smsCopied, setSmsCopied] = useState(false);
-
-  const handleSpeakSos = () => {
-    const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      window.alert(
-        'Voice-to-SOS is not supported in this browser. Please type your emergency details.',
-      );
-      return;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang =
-      language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    setIsListening(true);
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-      setIsListening(false);
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-    recognition.start();
-  };
 
   const activeIncidents = useMemo(
     () => incidents.filter((inc) => inc.status !== 'Resolved'),
