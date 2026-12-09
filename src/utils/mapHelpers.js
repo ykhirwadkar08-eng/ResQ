@@ -301,3 +301,63 @@ export function createCategoryResourceIcon(resourceCode, category, status) {
     `,
   });
 }
+
+/**
+ * Animated emergency vehicle marker with category-specific icon, color,
+ * directional heading arrow, and subtle pulse during EN_ROUTE movement.
+ */
+export function createVehicleMarkerIcon(dispatch) {
+  const role = String(dispatch?.vehicleRole || 'RESCUE').toUpperCase();
+  const status = String(dispatch?.vehicleStatus || 'DISPATCHED').toUpperCase();
+  const heading = Number.isFinite(Number(dispatch?.headingDeg)) ? Number(dispatch.headingDeg) : 0;
+  const unitCode = dispatch?.unitCode || 'UNIT';
+
+  const palettes = {
+    AMBULANCE: { bg: '#2563eb', border: '#93c5fd', icon: '🚑', text: '#ffffff' },
+    FIRE_ENGINE: { bg: '#dc2626', border: '#fca5a5', icon: '🚒', text: '#ffffff' },
+    POLICE: { bg: '#1e3a8a', border: '#ffffff', icon: '🚓', text: '#ffffff' },
+    RESCUE: { bg: '#059669', border: '#6ee7b7', icon: '🛟', text: '#ffffff' },
+    DISASTER_RESPONSE: { bg: '#ea580c', border: '#fed7aa', icon: '🚨', text: '#ffffff' },
+  };
+  const palette = palettes[role] || palettes.RESCUE;
+  const isMoving = status === 'EN_ROUTE' || status === 'DISPATCHED';
+
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [96, 36],
+    iconAnchor: [48, 18],
+    popupAnchor: [0, -18],
+    html: `
+      <div style="position:relative;display:flex;align-items:center;justify-content:center;gap:4px;">
+        ${
+          isMoving
+            ? `<span class="aegis-pulse-ring" style="position:absolute;inset:-4px;border-radius:9999px;background:${palette.bg};opacity:0.32;"></span>`
+            : ''
+        }
+        <div style="position:relative;display:inline-flex;align-items:center;gap:4px;background:${palette.bg};color:${palette.text};border:2px solid ${palette.border};border-radius:9999px;padding:3px 8px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,0.65);transition:transform 0.35s ease;">
+          <span style="font-size:12px;line-height:1;">${palette.icon}</span>
+          <span>${unitCode}</span>
+          ${
+            isMoving
+              ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:9999px;background:rgba(255,255,255,0.22);font-size:9px;transform:rotate(${heading}deg);" title="Heading ${heading}°">▲</span>`
+              : `<span style="font-size:9px;color:#bbf7d0;">●</span>`
+          }
+        </div>
+      </div>
+    `,
+  });
+}
+
+export function createBaseStationIcon(unitCode) {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    popupAnchor: [0, -11],
+    html: `
+      <div title="Base Station: ${unitCode}" style="width:20px;height:20px;border-radius:6px;background:#0f172a;border:1.5px dashed #64748b;color:#94a3b8;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.6);">
+        H
+      </div>
+    `,
+  });
+}

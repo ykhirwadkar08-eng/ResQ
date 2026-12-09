@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../index.js';
-import { resetDbInstanceForTest } from '../db.js';
+import { getDb, resetDbInstanceForTest } from '../db.js';
+import {
+  generateDeterministicRoute,
+  stepSimulationTick,
+} from '../services/dispatchSimulationEngine.js';
 
 let server;
 let baseUrl;
@@ -455,4 +459,100 @@ test('Phase 2 S.H.I.E.L.D. Simulation, Shortage Detection, Reallocation & Global
   assert.equal(boot4.data.globalThreat.level, 'ELEVATED');
   assert.equal(boot4.data.shortageWarnings.length, 0);
   assert.equal(boot4.data.incidents.some((i) => i.incidentCode === 'INC-204'), false);
+});
+
+test('Simulated Live Dispatch: auto-dispatch, deterministic route, tick lifecycle, citizen isolation & demo controls', async () => {
+  // Verify deterministic route generation
+  const r1 = generateDeterministicRoute(18.5029, 73.8325, 18.5308, 73.8475, 10);
+  const r2 = generateDeterministicRoute(18.5029, 73.8325, 18.5308, 73.8475, 10);
+  assert.deepEqual(r1, r2);
+  assert.equal(r1.length, 11);
+
+  const login = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'admin@resq.gov.in',
+      password: 'Admin@ResQ2026',
+      expectedRole: 'admin',
+    }),
+  });
+  const authHeaders = { Authorization: `Bearer ${login.data.token}` };
+
+  // Complete any active dispatches & ensure clean baseline
+  await api('/api/admin/simulation/complete', { method: 'POST', headers: authHeaders });
+
+  // Citizen submits a Fire incident -> auto-dispatches Fire Engine + Ambulance
+  const fireSubmit = await api('/api/incidents', {
+    method: 'POST',
+    headers: { 'X-Session-Id': 'sess-fire-sim' },
+    body: JSON.stringify({
+      category: 'Fire',
+      title: 'Kothrud Bakery Kitchen Fire',
+      description: 'Gas cylinder flare-up on ground floor.',
+      citizenSeverity: 'Medium',
+      injuriesCount: 0,
+      affectedCount: 4,
+      trappedCount: 0,
+      location: 'Kothrud, Pune',
+      lat: 18.5082,
+      lng: 73.8091,
+    }),
+  });
+  assert.equal(fireSubmit.status, 201);
+  assert.ok(fireSubmit.data.autoDispatch);
+  assert.ok(fireSubmit.data.autoDispatch.dispatched.length >= 1);
+
+  // Citizen isolation: submitting session sees its own dispatches; another session sees 0
+  const myDisp = await api('/api/my-dispatches', { headers: { 'X-Session-Id': 'sess-fire-sim' } });
+  assert.equal(myDisp.status, 200);
+  assert.ok(myDisp.data.dispatches.length >= 1);
+  assert.equal(myDisp.data.dispatches[0].simulationLabel, 'SIMULATED MOVEMENT — DEMO MODE');
+
+  const otherDisp = await api('/api/my-dispatches', { headers: { 'X-Session-Id': 'sess-stranger' } });
+  assert.equal(otherDisp.status, 200);
+  assert.equal(otherDisp.data.dispatches.length, 0);
+
+  // Pause & Resume checks
+  const pauseRes = await api('/api/admin/simulation/pause', { method: 'POST', headers: authHeaders });
+  assert.equal(pauseRes.status, 200);
+  assert.equal(pauseRes.data.simulationState.paused, true);
+
+  const db = getDb();
+  const pausedTick = stepSimulationTick(db);
+  assert.equal(pausedTick.changed, false);
+
+  const resumeRes = await api('/api/admin/simulation/resume', { method: 'POST', headers: authHeaders });
+  assert.equal(resumeRes.status, 200);
+  assert.equal(resumeRes.data.simulationState.paused, false);
+
+  // Advance ticks until vehicles reach ON_SCENE (DISPATCHED -> EN_ROUTE -> ARRIVED -> ON_SCENE)
+  for (let i = 0; i < 25; i++) {
+    stepSimulationTick(db);
+  }
+
+  const afterTicks = await api('/api/admin/bootstrap', { headers: authHeaders });
+  const simDispatches = afterTicks.data.simulationState.dispatches;
+  assert.ok(simDispatches.length >= 1);
+  assert.ok(simDispatches.every((d) => d.vehicleStatus === 'ON_SCENE' && d.progressPct === 100));
+  assert.ok(afterTicks.data.activityLogs.some((l) => l.action === 'VEHICLE_EN_ROUTE'));
+  assert.ok(afterTicks.data.activityLogs.some((l) => l.action === 'VEHICLE_ARRIVED'));
+  assert.ok(afterTicks.data.activityLogs.some((l) => l.action === 'UNIT_ON_SCENE'));
+
+  // Complete Active Dispatches -> vehicles return to base & become Available
+  const completeRes = await api('/api/admin/simulation/complete', {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  assert.equal(completeRes.status, 200);
+  assert.ok(completeRes.data.completedCount >= 1);
+  assert.equal(completeRes.data.simulationState.dispatches.length, 0);
+
+  // Demo Control Panel: Simulate Medical Emergency
+  const demoMed = await api('/api/admin/simulation/demo-incident', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ category: 'Medical' }),
+  });
+  assert.equal(demoMed.status, 201);
+  assert.ok(demoMed.data.incidentCode.startsWith('INC-'));
 });

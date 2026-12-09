@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { estimateTravelMinutes, haversineKm } from '../utils/geo.js';
 import { logActivity } from '../repositories/crisisRepo.js';
+import { createVehicleDispatchRecord } from './dispatchSimulationEngine.js';
 
 const SEVERITY_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
@@ -151,6 +152,7 @@ export function dispatchResourcesTransaction(
             userId: user.sub,
             reason: `Dispatched reserved resource to ${incident.incident_code}`,
           });
+          createVehicleDispatchRecord(db, { assignmentId: existingAsg.id, incident, resource, now });
           dispatchedLabels.push(resource.unit_code);
           createdAssignmentIds.push(existingAsg.id);
           continue;
@@ -201,6 +203,7 @@ export function dispatchResourcesTransaction(
         userId: user.sub,
         reason: `Dispatched to ${incident.incident_code}`,
       });
+      createVehicleDispatchRecord(db, { assignmentId: asgId, incident, resource, now });
       dispatchedLabels.push(resource.unit_code);
       createdAssignmentIds.push(asgId);
     }
@@ -399,6 +402,14 @@ export function transitionResourceStatusTransaction(
       db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE id = ?").run(
         now,
         activeAsg.id,
+      );
+      db.prepare("UPDATE vehicle_dispatches SET vehicle_status = 'AVAILABLE', completed_at = ?, updated_at = ? WHERE resource_id = ? AND vehicle_status != 'AVAILABLE'").run(
+        now,
+        now,
+        resourceId,
+      );
+      db.prepare('UPDATE resources SET lat = COALESCE(base_lat, lat), lng = COALESCE(base_lng, lng) WHERE id = ?').run(
+        resourceId,
       );
       if (activeAsg.team_id) {
         db.prepare("UPDATE response_teams SET status = 'Available', updated_at = ? WHERE id = ?").run(
@@ -663,6 +674,7 @@ export function reallocateResourceTransaction(
 
     syncIncidentRequirements(db, fromInc.id);
     syncIncidentRequirements(db, toInc.id);
+
     const sourceReqBefore = db
       .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
       .get(fromInc.id, resource.category);
@@ -734,6 +746,11 @@ export function reallocateResourceTransaction(
 
     syncIncidentRequirements(db, fromInc.id);
     syncIncidentRequirements(db, toInc.id);
+
+    db.prepare(
+      "UPDATE vehicle_dispatches SET vehicle_status = 'AVAILABLE', completed_at = ?, updated_at = ? WHERE resource_id = ? AND vehicle_status != 'AVAILABLE'",
+    ).run(now, now, resource.id);
+    createVehicleDispatchRecord(db, { assignmentId: newAsgId, incident: toInc, resource, now });
 
     const sourceReqAfter = db
       .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')

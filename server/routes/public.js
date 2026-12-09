@@ -14,8 +14,13 @@ import {
   listResponseTeams,
   listShelters,
   listVolunteers,
+  logActivity,
   serializeAssessment,
 } from '../repositories/crisisRepo.js';
+import {
+  autoDispatchForIncident,
+  getSimulationState,
+} from '../services/dispatchSimulationEngine.js';
 
 const router = express.Router();
 
@@ -30,9 +35,32 @@ router.get('/stream', (req, res) => {
   addSseClient(req, res);
 });
 
-router.get('/bootstrap', optionalAuth, (_req, res) => {
+function getCitizenIncidentIdSet(db, req) {
+  const sessionId = typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'].trim() : '';
+  const userId = req.user?.sub || null;
+  if (!userId && !sessionId) return new Set();
+  let rows = [];
+  if (userId && sessionId) {
+    rows = db
+      .prepare('SELECT id FROM incidents WHERE reporter_id = ? OR reporter_session_id = ? ORDER BY created_at DESC')
+      .all(userId, sessionId);
+  } else if (userId) {
+    rows = db
+      .prepare('SELECT id FROM incidents WHERE reporter_id = ? ORDER BY created_at DESC')
+      .all(userId);
+  } else {
+    rows = db
+      .prepare('SELECT id FROM incidents WHERE reporter_session_id = ? ORDER BY created_at DESC')
+      .all(sessionId);
+  }
+  return new Set(rows.map((r) => r.id));
+}
+
+router.get('/bootstrap', optionalAuth, (req, res) => {
   const db = getDb();
   const incidents = listEnrichedIncidents(db, { includeAdminFields: false });
+  const citizenIncIds = getCitizenIncidentIdSet(db, req);
+  const mySimState = getSimulationState(db, { incidentIds: citizenIncIds });
   res.json({
     incidents,
     resources: listResources(db),
@@ -42,7 +70,14 @@ router.get('/bootstrap', optionalAuth, (_req, res) => {
     alerts: listAlerts(db),
     hazardZones: computeHazardZones(incidents),
     metrics: computeDashboardMetrics(db),
+    simulationState: mySimState,
   });
+});
+
+router.get('/my-dispatches', optionalAuth, (req, res) => {
+  const db = getDb();
+  const citizenIncIds = getCitizenIncidentIdSet(db, req);
+  return res.json(getSimulationState(db, { incidentIds: citizenIncIds }));
 });
 
 router.get('/incidents', (_req, res) => {
@@ -228,6 +263,19 @@ router.post('/incidents', optionalAuth, async (req, res) => {
     now,
   );
 
+  logActivity(db, {
+    actor: req.user || { email: sessionId || 'citizen', role: 'citizen' },
+    action: 'INCIDENT_REPORTED',
+    entityType: 'incident',
+    entityId: id,
+    details: {
+      incidentCode,
+      category,
+      location: locationName,
+      message: `${incidentCode} (${category}) reported at ${locationName}`,
+    },
+  });
+
   // Run AI automatic threat assessment (Part 3)
   const incidentRow = db.prepare('SELECT * FROM incidents WHERE id = ?').get(id);
   const assessment = await assessIncidentThreat(db, incidentRow);
@@ -255,6 +303,25 @@ router.post('/incidents', optionalAuth, async (req, res) => {
     payloadHash,
     now,
   );
+
+  logActivity(db, {
+    actor: { email: 'ai-threat-engine', role: 'system' },
+    action: 'THREAT_CALCULATED',
+    entityType: 'incident',
+    entityId: id,
+    details: {
+      incidentCode,
+      threatLevel: assessment.threat_level,
+      threatScore: assessment.threat_score,
+      message: `Threat level ${assessment.threat_level} (${assessment.threat_score}/100) calculated for ${incidentCode}`,
+    },
+  });
+
+  const autoDispatch = autoDispatchForIncident(db, id, {
+    sub: req.user?.sub || null,
+    email: 'auto-dispatch-engine',
+    role: 'system',
+  });
 
   // Automatically create an in-app advisory notice if AI estimates HIGH or CRITICAL (without auto-dispatching!)
   if (assessment.threat_level === 'CRITICAL' || assessment.threat_level === 'HIGH') {
@@ -288,10 +355,16 @@ router.post('/incidents', optionalAuth, async (req, res) => {
 
   broadcastEvent('incident:created', { incidentId: id, incidentCode });
   broadcastEvent('assessment:created', { incidentId: id, threatLevel: savedAssessment.threatLevel });
+  if (autoDispatch.dispatched.length > 0) {
+    broadcastEvent('dispatch:created', { incidentId: id, dispatched: autoDispatch.dispatched });
+    broadcastEvent('resource:updated', { source: 'auto-dispatch' });
+    broadcastEvent('simulation:tick', getSimulationState(db));
+  }
 
   return res.status(201).json({
     incident: created,
     assessment: savedAssessment,
+    autoDispatch,
   });
 });
 
