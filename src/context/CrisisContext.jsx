@@ -901,6 +901,161 @@ export function CrisisProvider({ children }) {
     commitState(seed);
   }, [commitState]);
 
+  const reallocateUnit = useCallback(
+    (unitId, targetIncidentId) => {
+      commitState((prev) => {
+        const unit = prev.resources.find((r) => r.id === unitId);
+        const targetIncident = prev.incidents.find((inc) => inc.id === targetIncidentId);
+        if (!unit || !targetIncident) return prev;
+
+        const oldIncidentId = unit.assignedIncidentId;
+        if (oldIncidentId === targetIncidentId) return prev;
+
+        const nextResources = prev.resources.map((r) =>
+          r.id === unitId
+            ? { ...r, status: 'Dispatched', assignedIncidentId: targetIncidentId }
+            : r,
+        );
+
+        const nextIncidents = prev.incidents.map((inc) => {
+          // Remove from previous incident (and any other incident to guarantee zero double-assignment)
+          if (inc.id !== targetIncidentId && inc.assignedUnitIds.includes(unitId)) {
+            const remaining = inc.assignedUnitIds.filter((id) => id !== unitId);
+            const stripped = remaining.length === 0 && inc.status !== 'Resolved';
+            return {
+              ...inc,
+              assignedUnitIds: remaining,
+              status: stripped ? 'Verified' : inc.status,
+              resourceStripped: stripped ? true : inc.resourceStripped,
+              timeline: [
+                ...(inc.timeline || []),
+                createTimelineEntry(
+                  `⚠️ Resource Reallocated — Unit ${unitId} diverted to higher-priority incident ${targetIncidentId}`,
+                  'Command',
+                  stripped ? 'Verified' : inc.status,
+                ),
+              ],
+            };
+          }
+
+          if (inc.id === targetIncidentId) {
+            const nextUnits = inc.assignedUnitIds.includes(unitId)
+              ? inc.assignedUnitIds
+              : [...inc.assignedUnitIds, unitId];
+            return {
+              ...inc,
+              assignedUnitIds: nextUnits,
+              status: 'Dispatched',
+              resourceStripped: false,
+              timeline: [
+                ...(inc.timeline || []),
+                createTimelineEntry(
+                  `🚨 Emergency Reallocation — ${unitId} diverted from ${oldIncidentId || 'Standby'}`,
+                  'Command',
+                  'Dispatched',
+                ),
+              ],
+            };
+          }
+
+          return inc;
+        });
+
+        const nextLogs = [
+          ...prev.activityLogs,
+          createLogEntry(
+            'WARN',
+            `REALLOCATED: ${unit.name} (${unitId}) diverted from ${oldIncidentId || 'Standby'} to ${targetIncidentId}`,
+          ),
+        ];
+
+        return {
+          ...prev,
+          resources: nextResources,
+          incidents: nextIncidents,
+          activityLogs: nextLogs,
+        };
+      });
+    },
+    [commitState],
+  );
+
+  const simulateShortageCrisis = useCallback(() => {
+    commitState((prev) => {
+      const lowerIncidents = prev.incidents.filter(
+        (inc) => inc.status !== 'Resolved' && inc.priority !== 'Critical',
+      );
+      const fallbackIncident = lowerIncidents[0] || prev.incidents.find((inc) => inc.status !== 'Resolved');
+
+      let nextResources = [...prev.resources];
+      let nextIncidents = [...prev.incidents];
+
+      if (fallbackIncident) {
+        const availableFireTrucks = nextResources.filter(
+          (r) => r.type === 'Fire Truck' && r.status === 'Available',
+        );
+        const truckIds = availableFireTrucks.map((t) => t.id);
+
+        if (truckIds.length > 0) {
+          nextResources = nextResources.map((r) =>
+            truckIds.includes(r.id)
+              ? { ...r, status: 'Dispatched', assignedIncidentId: fallbackIncident.id }
+              : r,
+          );
+          nextIncidents = nextIncidents.map((inc) =>
+            inc.id === fallbackIncident.id
+              ? {
+                  ...inc,
+                  status: 'Dispatched',
+                  assignedUnitIds: Array.from(new Set([...inc.assignedUnitIds, ...truckIds])),
+                }
+              : inc,
+          );
+        }
+      }
+
+      const numericIds = nextIncidents
+        .map((inc) => Number.parseInt(inc.id.replace(/\D/g, ''), 10))
+        .filter((n) => !Number.isNaN(n));
+      const nextNum = numericIds.length > 0 ? Math.max(...numericIds) + 1 : 109;
+      const newId = `INC-${nextNum}`;
+
+      const criticalFire = {
+        id: newId,
+        type: 'Fire',
+        title: 'Major Industrial Chemical Fire — Koregaon Park',
+        description:
+          'High-intensity warehouse fire with zero available Fire Trucks. Immediate emergency reallocation from lower-priority incident required.',
+        location: 'Koregaon Park, Pune',
+        lat: 18.5362,
+        lng: 73.894,
+        priority: 'Critical',
+        status: 'Reported',
+        timestamp: new Date().toISOString(),
+        assignedUnitIds: [],
+        resourceStripped: false,
+        imageUrl: null,
+        timeline: [
+          createTimelineEntry('Critical Fire SOS Logged (Shortage Drill)', 'System', 'Reported'),
+        ],
+      };
+
+      return {
+        ...prev,
+        resources: nextResources,
+        incidents: [criticalFire, ...nextIncidents],
+        activityLogs: [
+          ...prev.activityLogs,
+          createLogEntry(
+            'CRITICAL',
+            `SHORTAGE CRISIS: All Fire Trucks deployed; ${newId} (Critical Fire) has 0 units assigned!`,
+          ),
+        ],
+      };
+    });
+    triggerAlertFlash();
+  }, [commitState, triggerAlertFlash]);
+
   const activeIncidentsCount = state.incidents.filter(
     (inc) => inc.status !== 'Resolved',
   ).length;
@@ -921,9 +1076,11 @@ export function CrisisProvider({ children }) {
     updateIncidentStatus,
     updateIncidentPriority,
     assignResourceToIncident,
+    reallocateUnit,
     updateResourceStatus,
     updateShelterOccupancy,
     simulateNewCrisis,
+    simulateShortageCrisis,
     resetDemoData,
   };
 

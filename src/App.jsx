@@ -29,6 +29,7 @@ import CrisisAnalytics from './components/CrisisAnalytics';
 import OverviewDashboard from './components/OverviewDashboard';
 import ResponderDashboard from './components/ResponderDashboard';
 import SafetyHub from './components/SafetyHub';
+import { FollowTextHeading } from './components/MotionPrimitives';
 import { CrisisProvider, useCrisis } from './context/CrisisContext';
 
 const NAV_ITEMS = [
@@ -83,7 +84,21 @@ function CommandCenterShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [language, setLanguage] = useState('en');
   const [judgeModalOpen, setJudgeModalOpen] = useState(false);
+  const [scrollDepth, setScrollDepth] = useState(0);
   const demoTimersRef = useRef([]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const max = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+      if (max <= 0) {
+        setScrollDepth(0);
+        return;
+      }
+      setScrollDepth(Math.min(1, Math.max(0, window.scrollY / max)));
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -166,6 +181,20 @@ function CommandCenterShell() {
   const criticalCount = incidents.filter(
     (inc) => inc.priority === 'Critical' && inc.status !== 'Resolved',
   ).length;
+  const unassignedCriticalCount = incidents.filter(
+    (inc) =>
+      inc.priority === 'Critical' &&
+      inc.status !== 'Resolved' &&
+      inc.assignedUnitIds.length === 0,
+  ).length;
+  const availableUnitsCount = resources.filter((r) => r.status === 'Available').length;
+  const globalThreatLevel =
+    criticalCount >= 2 || unassignedCriticalCount > 0 || availableUnitsCount === 0
+      ? 'CRITICAL'
+      : criticalCount === 1 ||
+          (resources.length > 0 && availableUnitsCount / resources.length <= 0.35)
+        ? 'ELEVATED'
+        : 'NORMAL';
 
   const currentNav =
     NAV_ITEMS.find((item) => item.id === activeView) || NAV_ITEMS[0];
@@ -306,7 +335,17 @@ function CommandCenterShell() {
       }`;
 
   return (
-    <div className={rootClass}>
+    <div className={`${rootClass} relative`}>
+      {/* Sunset Scroll: subtle dusk-to-night ambient lighting shift */}
+      {!isLiteMode && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-10 transition-opacity duration-500"
+          style={{
+            background: `radial-gradient(75% 45% at 50% 0%, rgba(245, 158, 11, ${0.04 * (1 - scrollDepth)}), rgba(56, 189, 248, ${0.04 + 0.03 * scrollDepth}) 48%, transparent 80%)`,
+          }}
+        />
+      )}
       {/* 1.5s Red Edge-Glow Alert Flash on New Critical Incident */}
       {alertFlash && (
         <div
@@ -321,7 +360,7 @@ function CommandCenterShell() {
           className={
             isLiteMode
               ? 'hidden w-60 shrink-0 border-r-2 border-white bg-black lg:block'
-              : 'hidden w-60 shrink-0 border-r border-slate-800/80 bg-[#070f24]/95 backdrop-blur-xl lg:block'
+              : 'aegis-liquid-glass hidden w-60 shrink-0 border-r border-slate-800/80 lg:block'
           }
         >
           <div className="sticky top-0 h-screen">{sidebarContent}</div>
@@ -351,7 +390,7 @@ function CommandCenterShell() {
             className={
               isLiteMode
                 ? 'sticky top-0 z-40 border-b-2 border-white bg-black'
-                : 'sticky top-0 z-40 border-b border-white/10 bg-slate-950/80 backdrop-blur-xl shadow-lg shadow-black/40'
+                : 'aegis-liquid-glass sticky top-0 z-40 border-b border-white/10'
             }
           >
             <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
@@ -365,12 +404,25 @@ function CommandCenterShell() {
                   <Menu className="h-4 w-4" />
                 </button>
                 <div className="flex items-center gap-2.5 truncate whitespace-nowrap">
-                  <h1 className="truncate text-sm font-bold tracking-tight text-white sm:text-lg">
-                    {currentNav.title}
-                  </h1>
+                  <FollowTextHeading
+                    text={currentNav.title}
+                    isLiteMode={isLiteMode}
+                    className="truncate text-sm font-bold tracking-tight text-white sm:text-lg"
+                  />
                   <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-400 sm:inline-flex">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     LIVE • PUNE
+                  </span>
+                  <span
+                    className={`hidden items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider md:inline-flex ${
+                      globalThreatLevel === 'CRITICAL'
+                        ? 'animate-pulse border-red-400/60 bg-red-500/20 text-red-200'
+                        : globalThreatLevel === 'ELEVATED'
+                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                          : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    THREAT: {globalThreatLevel}
                   </span>
                   {disasterMode && (
                     <span className="hidden items-center gap-1 rounded-full border border-red-500/50 bg-red-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-red-300 md:inline-flex">
@@ -500,10 +552,16 @@ function CommandCenterShell() {
               />
             )}
             {activeView === 'incidents' && <CitizenPortal language={language} />}
-            {activeView === 'resources' && <SafetyHub />}
+            {activeView === 'resources' && (
+              <div key="view-resources" className={!isLiteMode ? 'aegis-glass-shatter' : ''}>
+                <SafetyHub />
+              </div>
+            )}
             {activeView === 'teams' && <ResponderDashboard />}
             {activeView === 'ai' && (
-              <AiAssistantPanel onNavigate={handleNavigate} />
+              <div key="view-ai" className={!isLiteMode ? 'aegis-glass-shatter' : ''}>
+                <AiAssistantPanel onNavigate={handleNavigate} />
+              </div>
             )}
             {activeView === 'alerts' && (
               <AlertsUpdatesPanel
@@ -511,7 +569,11 @@ function CommandCenterShell() {
                 onToggleDisasterMode={() => setDisasterMode((p) => !p)}
               />
             )}
-            {activeView === 'analytics' && <CrisisAnalytics />}
+            {activeView === 'analytics' && (
+              <div key="view-analytics" className={!isLiteMode ? 'aegis-glass-shatter' : ''}>
+                <CrisisAnalytics />
+              </div>
+            )}
           </main>
         </div>
       </div>

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
+import { PourScrollProgress } from './MotionPrimitives';
 import DarkTileLayer from './DarkTileLayer';
 import {
   createIncidentIcon,
@@ -291,6 +292,7 @@ export default function SafetyHub() {
 
   return (
     <div className="space-y-6">
+      <PourScrollProgress isLiteMode={isLiteMode} />
       {/* 1. One-Tap Emergency Helpline Strip (Sticky Top) */}
       <section
         aria-label="One-tap emergency helplines"

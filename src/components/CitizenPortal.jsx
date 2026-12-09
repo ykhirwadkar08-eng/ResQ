@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
 import DarkTileLayer from './DarkTileLayer';
+import { FlashlightSurface } from './MotionPrimitives';
 import {
   haversineDistanceKm,
   PUNE_CENTER,
@@ -379,6 +380,234 @@ export default function CitizenPortal({ language = 'en' }) {
   const [isListening, setIsListening] = useState(false);
   const [smsCopied, setSmsCopied] = useState(false);
 
+  // Gemini AI Voice-to-SOS Recorder State
+  const [aiVoiceStatus, setAiVoiceStatus] = useState('idle'); // idle | recording | review | processing | success | error
+  const [aiVoiceError, setAiVoiceError] = useState('');
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState(null);
+  const [recordedBlob, setRecordedBlob] = useState(null);
+  const [aiLocationSuggestion, setAiLocationSuggestion] = useState('');
+  const [aiMissingFields, setAiMissingFields] = useState([]);
+  const [aiExtractedMeta, setAiExtractedMeta] = useState(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+
+  const stopMediaTracks = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const handleStartAiRecording = async () => {
+    setAiVoiceError('');
+    setAiMissingFields([]);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAiVoiceStatus('error');
+      setAiVoiceError('Audio recording is not supported in this browser. Please fill the form manually.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stopMediaTracks();
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size < 200) {
+          setAiVoiceStatus('error');
+          setAiVoiceError('Empty audio recorded. Please speak clearly and try again.');
+          return;
+        }
+        if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+        const url = URL.createObjectURL(blob);
+        setRecordedBlob(blob);
+        setRecordedAudioUrl(url);
+        setAiVoiceStatus('review');
+      };
+
+      recorder.onerror = () => {
+        stopMediaTracks();
+        setAiVoiceStatus('error');
+        setAiVoiceError('Recording interrupted. Please try again or fill the form manually.');
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setRecordingSeconds(0);
+      setAiVoiceStatus('recording');
+
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((prev) => {
+          if (prev >= 59) {
+            recorder.stop();
+            return 60;
+          }
+          return prev + 1;
+        });
+      }, 1000);
+    } catch (err) {
+      stopMediaTracks();
+      setAiVoiceStatus('error');
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setAiVoiceError('Microphone permission denied. You can still fill the form manually.');
+      } else if (err?.name === 'NotFoundError') {
+        setAiVoiceError('No microphone detected on this device.');
+      } else {
+        setAiVoiceError('Unable to access microphone. Please try again.');
+      }
+    }
+  };
+
+  const handleStopAiRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const handleCancelAiRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.stop();
+    }
+    stopMediaTracks();
+    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    setRecordedAudioUrl(null);
+    setRecordedBlob(null);
+    setRecordingSeconds(0);
+    setAiVoiceError('');
+    setAiVoiceStatus('idle');
+  };
+
+  const handleAnalyzeRecordedAudio = async () => {
+    if (!recordedBlob) {
+      setAiVoiceStatus('error');
+      setAiVoiceError('No recorded audio available.');
+      return;
+    }
+
+    setAiVoiceStatus('processing');
+    setAiVoiceError('');
+
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = String(reader.result || '');
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
+        reader.readAsDataURL(recordedBlob);
+      });
+
+      const res = await fetch('/api/analyze-emergency-audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64: base64,
+          mimeType: recordedBlob.type || 'audio/webm',
+          language,
+        }),
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.data) {
+        throw new Error(json?.error || 'Unable to process audio. Please try again or fill the form manually.');
+      }
+
+      const data = json.data;
+      const typeMap = {
+        FIRE: 'Fire',
+        FLOOD: 'Flood',
+        MEDICAL: 'Medical',
+        ACCIDENT: 'Accident',
+      };
+      const priorityMap = {
+        CRITICAL: 'Critical',
+        HIGH: 'High',
+        MEDIUM: 'Moderate',
+        LOW: 'Moderate',
+      };
+
+      const missing = [];
+      if (data.incident_type && typeMap[data.incident_type]) {
+        setType(typeMap[data.incident_type]);
+      } else {
+        missing.push('Incident Type');
+      }
+
+      if (data.suggested_priority && priorityMap[data.suggested_priority]) {
+        setPriority(priorityMap[data.suggested_priority]);
+      }
+
+      if (data.incident_title && data.incident_title.trim().length >= 3) {
+        setTitle(data.incident_title.trim());
+      } else {
+        missing.push('Incident Title');
+      }
+
+      const detailParts = [];
+      if (data.description) detailParts.push(data.description.trim());
+      if (data.people_trapped) detailParts.push('Possible trapped persons reported.');
+      if (Array.isArray(data.hazards) && data.hazards.length > 0) {
+        detailParts.push(`Hazards: ${data.hazards.join(', ')}.`);
+      }
+      if (detailParts.length > 0) {
+        setDescription(detailParts.join(' '));
+      } else {
+        missing.push('Situation Details');
+      }
+
+      if (data.location_text && data.location_text.trim()) {
+        setAiLocationSuggestion(data.location_text.trim());
+        const matchedZone = PUNE_ZONES.find((z) =>
+          z.label.toLowerCase().includes(data.location_text.trim().toLowerCase()),
+        );
+        if (matchedZone) {
+          setZoneId(matchedZone.id);
+          setLocationLabel(matchedZone.label);
+        }
+      } else {
+        missing.push('Location');
+      }
+
+      setAiMissingFields(missing);
+      setAiExtractedMeta(data);
+      setAiVoiceStatus('success');
+    } catch (err) {
+      setAiVoiceStatus('error');
+      setAiVoiceError(
+        err?.message || 'Unable to process audio. Please try again or fill the form manually.',
+      );
+    }
+  };
+
   const handleSpeakSos = () => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -566,7 +795,8 @@ export default function CitizenPortal({ language = 'en' }) {
     <div className="space-y-6">
       {/* Dismissible 3-Step Quick Guide */}
       {showGuide && (
-        <div
+        <FlashlightSurface
+          isLiteMode={isLiteMode}
           className={
             isLiteMode
               ? 'flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-white bg-black px-4 py-3 text-xs'
@@ -597,7 +827,7 @@ export default function CitizenPortal({ language = 'en' }) {
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
+        </FlashlightSurface>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -754,6 +984,135 @@ export default function CitizenPortal({ language = 'en' }) {
               placeholder="e.g., Transformer fire near Karve Road"
               className={inputClass}
             />
+          </div>
+
+          {/* Gemini AI Voice-to-SOS Recorder */}
+          <div
+            className={
+              isLiteMode
+                ? 'rounded-lg border-2 border-white bg-black p-3.5'
+                : 'rounded-xl border border-indigo-500/35 bg-slate-950/80 p-4 shadow-inner'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                    aiVoiceStatus === 'recording'
+                      ? 'animate-pulse border-rose-500 bg-rose-500/20 text-rose-400'
+                      : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+                  }`}
+                >
+                  <Mic className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    Describe Emergency with AI
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {aiVoiceStatus === 'idle' && 'Tap to describe your emergency'}
+                    {aiVoiceStatus === 'recording' &&
+                      `Listening... Describe what happened. (${String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:${String(recordingSeconds % 60).padStart(2, '0')})`}
+                    {aiVoiceStatus === 'review' && 'Review your recording, then analyze with Gemini AI.'}
+                    {aiVoiceStatus === 'processing' && 'AI is analysing your emergency...'}
+                    {aiVoiceStatus === 'success' && 'Incident details extracted successfully.'}
+                    {aiVoiceStatus === 'error' &&
+                      'Unable to process audio. Please try again or fill the form manually.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(aiVoiceStatus === 'idle' || aiVoiceStatus === 'success' || aiVoiceStatus === 'error') && (
+                  <button
+                    type="button"
+                    onClick={handleStartAiRecording}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    {aiVoiceStatus === 'idle' ? 'Record SOS' : 'Record Again'}
+                  </button>
+                )}
+
+                {aiVoiceStatus === 'recording' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStopAiRecording}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelAiRecording}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {aiVoiceStatus === 'review' && recordedAudioUrl && (
+              <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-3">
+                <audio controls src={recordedAudioUrl} className="h-9 w-full" />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeRecordedAudio}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 px-3.5 py-1.5 text-xs font-bold text-white hover:from-indigo-500 hover:to-cyan-500"
+                  >
+                    Analyze with Gemini AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelAiRecording}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {aiVoiceStatus === 'processing' && (
+              <p className="mt-2 text-xs font-medium text-cyan-300 animate-pulse">
+                Gemini AI is analysing your emergency...
+              </p>
+            )}
+
+            {aiVoiceStatus === 'error' && aiVoiceError && (
+              <p className="mt-2 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+                {aiVoiceError}
+              </p>
+            )}
+
+            {aiVoiceStatus === 'success' && (
+              <div className="mt-2.5 space-y-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                <p className="font-semibold">
+                  {aiMissingFields.length > 0
+                    ? 'AI extracted most of your incident details. Please confirm the missing information.'
+                    : 'All key fields populated. Review and click Broadcast Emergency SOS when ready.'}
+                </p>
+                {aiLocationSuggestion && (
+                  <p className="text-amber-200">
+                    Extracted location mention: <strong>{aiLocationSuggestion}</strong> — confirm or pin exact spot on map.
+                  </p>
+                )}
+                {aiExtractedMeta?.transcription && (
+                  <p className="text-slate-300">
+                    Transcript: &ldquo;{aiExtractedMeta.transcription}&rdquo;
+                  </p>
+                )}
+                {aiMissingFields.length > 0 && (
+                  <p className="text-amber-300">
+                    Needs confirmation: {aiMissingFields.join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Description */}

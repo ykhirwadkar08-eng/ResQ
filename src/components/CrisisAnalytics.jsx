@@ -14,6 +14,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
+import { PourScrollProgress } from './MotionPrimitives';
 import DarkTileLayer from './DarkTileLayer';
 import { PUNE_CENTER, PUNE_ZONE_COORDS } from '../utils/mapHelpers';
 
@@ -173,6 +174,7 @@ export default function CrisisAnalytics() {
 
   return (
     <div className="space-y-6">
+      <PourScrollProgress isLiteMode={isLiteMode} />
       {/* 1. Live Emergency Broadcast Ticker */}
       <section
         aria-label="Live emergency broadcast ticker"

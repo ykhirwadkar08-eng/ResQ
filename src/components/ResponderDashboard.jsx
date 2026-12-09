@@ -15,6 +15,7 @@ import {
   Truck,
   Waves,
   X,
+  Zap,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
 import { haversineDistanceKm } from '../utils/mapHelpers';
@@ -71,7 +72,9 @@ export default function ResponderDashboard() {
     updateIncidentStatus,
     updateIncidentPriority,
     assignResourceToIncident,
+    reallocateUnit,
     updateResourceStatus,
+    simulateShortageCrisis,
   } = useCrisis();
 
   const logEndRef = useRef(null);
@@ -88,6 +91,7 @@ export default function ResponderDashboard() {
   });
   const [enlargedPhoto, setEnlargedPhoto] = useState(null);
   const [showGuide, setShowGuide] = useState(true);
+  const [reallocationToast, setReallocationToast] = useState(null);
 
   // KPI metrics
   const activeIncidents = useMemo(
@@ -110,6 +114,67 @@ export default function ResponderDashboard() {
       ),
     [shelters],
   );
+
+  // S.H.I.E.L.D. Global Threat Level & Shortage Analysis
+  const unassignedCriticalCount = useMemo(
+    () =>
+      activeIncidents.filter(
+        (inc) => inc.priority === 'Critical' && inc.assignedUnitIds.length === 0,
+      ).length,
+    [activeIncidents],
+  );
+
+  const fleetBreakdown = useMemo(() => {
+    const types = ['Ambulance', 'Fire Truck', 'Rescue Squad'];
+    return types.map((unitType) => {
+      const ofType = resources.filter((r) => r.type === unitType);
+      const available = ofType.filter((r) => r.status === 'Available').length;
+      return {
+        type: unitType,
+        available,
+        deployed: ofType.length - available,
+        total: ofType.length,
+      };
+    });
+  }, [resources]);
+
+  const shortageTypes = useMemo(
+    () => fleetBreakdown.filter((b) => b.total > 0 && b.available === 0).map((b) => b.type),
+    [fleetBreakdown],
+  );
+
+  const threatLevel = useMemo(() => {
+    if (
+      criticalActiveCount >= 2 ||
+      unassignedCriticalCount > 0 ||
+      availableUnitsCount === 0
+    ) {
+      const reasons = [];
+      if (criticalActiveCount >= 2) reasons.push(`${criticalActiveCount} active Critical incidents`);
+      if (unassignedCriticalCount > 0)
+        reasons.push(`${unassignedCriticalCount} Critical incident with 0 assigned units`);
+      if (availableUnitsCount === 0) reasons.push('0 available fleet units');
+      return {
+        level: 'CRITICAL',
+        reason: reasons.join(' • '),
+      };
+    }
+    const availableRatio = resources.length > 0 ? availableUnitsCount / resources.length : 1;
+    if (criticalActiveCount === 1 || availableRatio <= 0.35) {
+      const reasons = [];
+      if (criticalActiveCount === 1) reasons.push('1 active Critical incident');
+      if (availableRatio <= 0.35)
+        reasons.push(`Fleet availability at ${Math.round(availableRatio * 100)}% (≤35%)`);
+      return {
+        level: 'ELEVATED',
+        reason: reasons.join(' • '),
+      };
+    }
+    return {
+      level: 'NORMAL',
+      reason: 'All sectors within nominal response capacity',
+    };
+  }, [criticalActiveCount, unassignedCriticalCount, availableUnitsCount, resources.length]);
 
   // Filtered incidents for triage queue
   const filteredIncidents = useMemo(() => {
@@ -215,6 +280,104 @@ export default function ResponderDashboard() {
 
   return (
     <div className="space-y-6">
+      {/* Reallocation Confirmation Toast */}
+      {reallocationToast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border border-amber-400/50 bg-slate-900/95 px-4 py-3 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md"
+        >
+          <Zap className="h-4 w-4 text-amber-400" />
+          <span>{reallocationToast}</span>
+          <button
+            type="button"
+            onClick={() => setReallocationToast(null)}
+            className="ml-2 rounded p-0.5 text-slate-400 hover:text-white"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* S.H.I.E.L.D. Emergency Command Centre Header */}
+      <section
+        aria-label="S.H.I.E.L.D. Emergency Command Centre"
+        className={
+          isLiteMode
+            ? 'rounded-lg border-2 border-white bg-black p-4'
+            : `rounded-2xl border p-5 shadow-xl shadow-black/40 ${
+                threatLevel.level === 'CRITICAL'
+                  ? 'border-red-500/60 bg-gradient-to-r from-red-950/50 via-slate-900/95 to-slate-950'
+                  : threatLevel.level === 'ELEVATED'
+                    ? 'border-amber-500/50 bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-950'
+                    : 'border-emerald-500/40 bg-gradient-to-r from-emerald-950/30 via-slate-900/95 to-slate-950'
+              }`
+        }
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs font-extrabold uppercase tracking-[0.2em] text-cyan-300">
+                S.H.I.E.L.D. EMERGENCY COMMAND CENTRE
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 font-mono text-xs font-extrabold uppercase tracking-wider ${
+                  threatLevel.level === 'CRITICAL'
+                    ? 'animate-pulse border-red-400 bg-red-500/25 text-red-200'
+                    : threatLevel.level === 'ELEVATED'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                }`}
+              >
+                THREAT: {threatLevel.level}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300">
+              Trigger: <span className="font-medium text-white">{threatLevel.reason}</span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {fleetBreakdown.map((b) => (
+              <div
+                key={b.type}
+                className="rounded-lg border border-white/10 bg-slate-950/70 px-3 py-1.5 text-[11px]"
+              >
+                <span className="font-semibold text-slate-300">{b.type}s: </span>
+                <span
+                  className={`font-mono font-bold ${
+                    b.available === 0 ? 'text-red-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {b.available} Avail
+                </span>
+                <span className="text-slate-500"> / </span>
+                <span className="font-mono text-amber-300">{b.deployed} Dep</span>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={simulateShortageCrisis}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200 transition-colors hover:bg-rose-500/30"
+            >
+              🔥 Simulate Shortage
+            </button>
+          </div>
+        </div>
+
+        {(shortageTypes.length > 0 || unassignedCriticalCount > 0) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              ⚠️ RESOURCE SHORTAGE:{' '}
+              {shortageTypes.length > 0
+                ? `All ${shortageTypes.join(', ')}s deployed — Reallocate from a lower-priority incident.`
+                : `${unassignedCriticalCount} Critical incident(s) unassigned — Dispatch or reallocate immediately.`}
+            </span>
+          </div>
+        )}
+      </section>
+
       {/* Dismissible 3-Step Quick Guide */}
       {showGuide && (
         <div
@@ -455,6 +618,16 @@ export default function ResponderDashboard() {
                             <Clock className="h-3 w-3" />
                             {formatRelativeTime(inc.timestamp)}
                           </span>
+                          {inc.status !== 'Resolved' && inc.assignedUnitIds.length === 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/60 bg-red-500/20 px-2.5 py-0.5 text-[11px] font-bold text-red-200">
+                              ⚠️ NO RESOURCE ASSIGNED — Needs Unit
+                            </span>
+                          )}
+                          {inc.resourceStripped && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                              ⚠️ Unit Reallocated Away
+                            </span>
+                          )}
                         </div>
 
                         <h2 className="mt-2 text-sm font-bold text-white sm:text-base">
@@ -687,44 +860,109 @@ export default function ResponderDashboard() {
                   </div>
 
                   {/* Unit Action Row */}
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                    <span className="font-mono text-[11px] text-slate-400">
-                      {unit.assignedIncidentId
-                        ? `Assigned to ${unit.assignedIncidentId}`
-                        : 'Standing by at base'}
-                    </span>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                    {(() => {
+                      const assignedInc = unit.assignedIncidentId
+                        ? incidents.find((i) => i.id === unit.assignedIncidentId)
+                        : null;
+                      const priorityRank = { Critical: 3, High: 2, Moderate: 1 };
+                      const selectedNeedsUnit =
+                        selectedIncident &&
+                        selectedIncident.status !== 'Resolved' &&
+                        (selectedIncident.priority === 'Critical' ||
+                          selectedIncident.priority === 'High') &&
+                        selectedIncident.assignedUnitIds.length === 0;
+                      const matchingType = selectedIncident
+                        ? MATCHING_UNIT_TYPE[selectedIncident.type]
+                        : null;
+                      const noMatchingAvailable =
+                        matchingType &&
+                        resources.filter(
+                          (r) => r.type === matchingType && r.status === 'Available',
+                        ).length === 0;
+                      const isLowerPriority =
+                        assignedInc &&
+                        selectedIncident &&
+                        (priorityRank[assignedInc.priority] || 0) <
+                          (priorityRank[selectedIncident.priority] || 0);
+                      const canReallocate =
+                        unit.status !== 'Available' &&
+                        selectedNeedsUnit &&
+                        noMatchingAvailable &&
+                        isLowerPriority;
 
-                    {canDispatch && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          assignResourceToIncident(unit.id, selectedIncident.id)
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-orange-600 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-white shadow-lg shadow-rose-600/25 transition-all hover:from-rose-500 hover:to-orange-500"
-                      >
-                        Dispatch to {selectedIncident.id}
-                      </button>
-                    )}
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
+                            {assignedInc ? (
+                              <>
+                                <span>
+                                  Deployed to <strong className="text-white">{assignedInc.id}</strong>
+                                </span>
+                                <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                  {assignedInc.priority} Priority
+                                </span>
+                                <span className="hidden truncate text-slate-500 sm:inline max-w-[160px]">
+                                  • {assignedInc.title}
+                                </span>
+                              </>
+                            ) : (
+                              <span>Standing by at base</span>
+                            )}
+                          </div>
 
-                    {unit.status === 'Dispatched' && (
-                      <button
-                        type="button"
-                        onClick={() => updateResourceStatus(unit.id, 'On Scene')}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-300 transition-colors hover:bg-amber-400/25"
-                      >
-                        Mark On Scene
-                      </button>
-                    )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {canDispatch && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  assignResourceToIncident(unit.id, selectedIncident.id)
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-orange-600 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-white shadow-lg shadow-rose-600/25 transition-all hover:from-rose-500 hover:to-orange-500"
+                              >
+                                Dispatch to {selectedIncident.id}
+                              </button>
+                            )}
 
-                    {unit.status === 'On Scene' && (
-                      <button
-                        type="button"
-                        onClick={() => updateResourceStatus(unit.id, 'Available')}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-400/15 px-3 py-1 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-400/25"
-                      >
-                        Release Unit
-                      </button>
-                    )}
+                            {canReallocate && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  reallocateUnit(unit.id, selectedIncident.id);
+                                  setReallocationToast(
+                                    `Reallocated ${unit.unitCode} from ${assignedInc.id} to ${selectedIncident.id}`,
+                                  );
+                                  setTimeout(() => setReallocationToast(null), 4000);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/30"
+                              >
+                                ⚡ Reallocate from Lower Priority
+                              </button>
+                            )}
+
+                            {unit.status === 'Dispatched' && (
+                              <button
+                                type="button"
+                                onClick={() => updateResourceStatus(unit.id, 'On Scene')}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-300 transition-colors hover:bg-amber-400/25"
+                              >
+                                Mark On Scene
+                              </button>
+                            )}
+
+                            {unit.status === 'On Scene' && (
+                              <button
+                                type="button"
+                                onClick={() => updateResourceStatus(unit.id, 'Available')}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-400/15 px-3 py-1 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-400/25"
+                              >
+                                Release Unit
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               );
