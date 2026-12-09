@@ -14,6 +14,7 @@ import {
   computeResourceMetrics,
   listAlerts,
   listEnrichedIncidents,
+  listReallocationHistory,
   listResourceRequirements,
   listResources,
   listResponseTeams,
@@ -22,6 +23,7 @@ import {
   logActivity,
   serializeAssessment,
 } from '../repositories/crisisRepo.js';
+import { calculateGlobalThreat } from '../services/globalThreatEngine.js';
 import {
   computeShortageWarnings,
   dispatchResourcesTransaction,
@@ -32,6 +34,10 @@ import {
   syncIncidentRequirements,
   transitionResourceStatusTransaction,
 } from '../services/resourceService.js';
+import {
+  resetSimulationScenario,
+  simulateCriticalIncidentScenario,
+} from '../services/simulationService.js';
 import { sendSmsBroadcast } from '../services/smsService.js';
 
 const router = express.Router();
@@ -67,12 +73,15 @@ router.get('/bootstrap', (_req, res) => {
       createdAt: l.created_at,
     }));
 
+  const shortageWarnings = computeShortageWarnings(db);
   res.json({
     incidents,
     resources: listResources(db),
     resourceMetrics: computeResourceMetrics(db),
     resourceRequirements: listResourceRequirements(db),
-    shortageWarnings: computeShortageWarnings(db),
+    shortageWarnings,
+    globalThreat: calculateGlobalThreat(db, shortageWarnings),
+    reallocationHistory: listReallocationHistory(db),
     responseTeams: listResponseTeams(db),
     volunteers: listVolunteers(db, { includeContact: true }),
     shelters: listShelters(db),
@@ -778,12 +787,43 @@ router.post('/resources/reallocate', (req, res) => {
       reason: typeof reason === 'string' ? reason.trim() : '',
       user: req.user,
     });
+    const shortageWarnings = computeShortageWarnings(db);
+    const globalThreat = calculateGlobalThreat(db, shortageWarnings);
     broadcastEvent('dispatch:created', { incidentId: toIncidentId });
     broadcastEvent('resource:updated', { resourceId });
-    return res.json(result);
+    return res.json({
+      ...result,
+      shortageWarnings,
+      globalThreat,
+      reallocationHistory: listReallocationHistory(db),
+    });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
+});
+
+// Phase 2 Simulation Mode endpoints
+router.post('/simulation/init', (req, res) => {
+  const db = getDb();
+  const result = resetSimulationScenario(db, req.user);
+  broadcastEvent('incident:updated', { simulation: true });
+  broadcastEvent('resource:updated', { simulation: true });
+  return res.json(result);
+});
+
+router.post('/simulation/reset', (req, res) => {
+  const db = getDb();
+  const result = resetSimulationScenario(db, req.user);
+  broadcastEvent('incident:updated', { simulation: true });
+  broadcastEvent('resource:updated', { simulation: true });
+  return res.json(result);
+});
+
+router.post('/simulation/critical-incident', (req, res) => {
+  const db = getDb();
+  const result = simulateCriticalIncidentScenario(db, req.user);
+  broadcastEvent('incident:created', { incidentId: result.incidentId, incidentCode: result.incidentCode });
+  return res.status(201).json(result);
 });
 
 // Shelter CRUD

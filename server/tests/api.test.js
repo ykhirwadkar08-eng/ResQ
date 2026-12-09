@@ -352,3 +352,107 @@ test('Resource Management Tests 1-10: CRUD, duplicate assignment lock, release, 
   assert.equal(inc102Shortage.gaps[0].category, 'Fire and Rescue');
   assert.ok(inc102Shortage.gaps[0].shortage > 0);
 });
+
+test('Phase 2 S.H.I.E.L.D. Simulation, Shortage Detection, Reallocation & Global Threat Engine', async () => {
+  const login = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'admin@resq.gov.in',
+      password: 'Admin@ResQ2026',
+      expectedRole: 'admin',
+    }),
+  });
+  const authHeaders = { Authorization: `Bearer ${login.data.token}` };
+
+  // Step 1-2: Initialize simulation scenario
+  const initRes = await api('/api/admin/simulation/init', {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  assert.equal(initRes.status, 200);
+
+  const boot1 = await api('/api/admin/bootstrap', { headers: authHeaders });
+  assert.equal(boot1.data.globalThreat.level, 'ELEVATED');
+  assert.equal(boot1.data.shortageWarnings.length, 0);
+  const amb01 = boot1.data.resources.find((r) => r.resourceCode === 'AMB-01');
+  const ft03 = boot1.data.resources.find((r) => r.resourceCode === 'FT-03');
+  const inc101 = boot1.data.incidents.find((i) => i.incidentCode === 'INC-101');
+  const inc102 = boot1.data.incidents.find((i) => i.incidentCode === 'INC-102');
+  assert.equal(amb01.assignedIncidentCode, 'INC-101');
+  assert.equal(ft03.assignedIncidentCode, 'INC-102');
+
+  // Step 3-6: Simulate Critical Incident INC-204 -> Shortage + Global Threat CRITICAL + Recommendation AMB-01
+  const simCrit = await api('/api/admin/simulation/critical-incident', {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  assert.equal(simCrit.status, 201);
+  assert.equal(simCrit.data.incidentCode, 'INC-204');
+
+  const boot2 = await api('/api/admin/bootstrap', { headers: authHeaders });
+  assert.equal(boot2.data.globalThreat.level, 'CRITICAL');
+  const warning204 = boot2.data.shortageWarnings.find((w) => w.incidentCode === 'INC-204');
+  assert.ok(warning204);
+  assert.equal(warning204.gaps[0].topRecommendation.unitCode, 'AMB-01');
+  assert.equal(warning204.gaps[0].topRecommendation.sourceIncidentCode, 'INC-101');
+
+  const inc204 = boot2.data.incidents.find((i) => i.incidentCode === 'INC-204');
+
+  // Incompatible reallocation (FT-03 Fire Engine -> INC-204 Medical) must fail (400)
+  const incompat = await api('/api/admin/resources/reallocate', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      resourceId: ft03.id,
+      fromIncidentId: inc102.id,
+      toIncidentId: inc204.id,
+      confirmed: true,
+    }),
+  });
+  assert.equal(incompat.status, 400);
+
+  // Step 7-13: Confirm reallocation of AMB-01 from INC-101 to INC-204
+  const realloc = await api('/api/admin/resources/reallocate', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      resourceId: amb01.id,
+      fromIncidentId: inc101.id,
+      toIncidentId: inc204.id,
+      reason: 'Critical medical emergency needs immediate ALS ambulance',
+      confirmed: true,
+    }),
+  });
+  assert.equal(realloc.status, 200);
+  assert.equal(realloc.data.summary.destAfterShortage, 0);
+  assert.equal(realloc.data.summary.sourceAfterShortage, 1);
+
+  const boot3 = await api('/api/admin/bootstrap', { headers: authHeaders });
+  const amb01After = boot3.data.resources.find((r) => r.id === amb01.id);
+  const inc101After = boot3.data.incidents.find((i) => i.id === inc101.id);
+  const inc204After = boot3.data.incidents.find((i) => i.id === inc204.id);
+  assert.equal(amb01After.assignedIncidentCode, 'INC-204');
+  assert.equal(inc204After.shortageSummary.underResourced, false);
+  assert.equal(inc101After.shortageSummary.underResourced, true);
+  assert.equal(inc101After.shortageSummary.shortageCount, 1);
+  assert.ok(boot3.data.reallocationHistory.some((h) => h.action === 'RESOURCE_REALLOCATED'));
+
+  // Double-assignment invariant: AMB-01 cannot be dispatched to INC-102 after transfer
+  const doubleAssign = await api('/api/admin/dispatch', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ incidentId: inc102.id, resourceIds: [amb01.id] }),
+  });
+  assert.equal(doubleAssign.status, 409);
+
+  // Reset simulation restores clean state
+  const resetRes = await api('/api/admin/simulation/reset', {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  assert.equal(resetRes.status, 200);
+  const boot4 = await api('/api/admin/bootstrap', { headers: authHeaders });
+  assert.equal(boot4.data.globalThreat.level, 'ELEVATED');
+  assert.equal(boot4.data.shortageWarnings.length, 0);
+  assert.equal(boot4.data.incidents.some((i) => i.incidentCode === 'INC-204'), false);
+});

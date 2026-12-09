@@ -147,10 +147,17 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
                   <ThreatBadge level={threat.level} source={threat.source} />
                 </div>
                 <p className="mt-1 text-sm font-bold text-white">{inc.title}</p>
-                <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>{inc.location}</span>
-                  <span className="font-semibold text-sky-300">{inc.status.replace('_', ' ')}</span>
-                </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{inc.location}</span>
+                    <div className="flex items-center gap-1.5">
+                      {inc.shortageSummary?.underResourced && (
+                        <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                          Under-Resourced
+                        </span>
+                      )}
+                      <span className="font-semibold text-sky-300">{inc.status.replace('_', ' ')}</span>
+                    </div>
+                  </div>
               </button>
             );
           })}
@@ -195,6 +202,20 @@ export default function IncidentManagementView({ initialSelectedId = '', onOpenD
                 </span>
               </div>
             </div>
+
+            {selected.shortageSummary?.underResourced && (
+              <div className="rounded-xl border border-red-500/50 bg-red-950/35 p-3.5 text-xs text-red-200">
+                <p className="font-extrabold uppercase tracking-wide text-red-300">
+                  WARNING — INCIDENT UNDER-RESOURCED
+                </p>
+                <p className="mt-1">
+                  Missing:{' '}
+                  {selected.shortageSummary.missingCategories
+                    .map((m) => `${m.shortageQuantity} ${m.resourceCategory} (Assigned ${m.assignedQuantity}/${m.requiredQuantity})`)
+                    .join(', ')}
+                </p>
+              </div>
+            )}
 
             {selected.photoUrl && (
               <div>

@@ -31,11 +31,13 @@ import EmergencyDispatchView from './EmergencyDispatchView';
 import IncidentManagementView from './IncidentManagementView';
 import ResourceManagementView from './ResourceManagementView';
 import ShelterManagementView from './ShelterManagementView';
+import ShieldCommandView from './ShieldCommandView';
 import TeamManagementView from './TeamManagementView';
 import ThreatIntelligenceView from './ThreatIntelligenceView';
 import VolunteerManagementView from './VolunteerManagementView';
 
 const ADMIN_NAV = [
+  { id: 'shield', label: 'S.H.I.E.L.D. Command Centre', icon: ShieldAlert },
   { id: 'dashboard', label: 'Command Dashboard', icon: LayoutDashboard },
   { id: 'incidents', label: 'Incident Management', icon: ClipboardCheck },
   { id: 'map', label: 'Live Crisis Map', icon: MapIcon },
@@ -234,6 +236,9 @@ export default function AdminShell({ onBackToCitizen }) {
               </div>
             )}
 
+            {activeView === 'shield' && (
+              <ShieldCommandView onOpenIncident={handleOpenIncidentDetails} />
+            )}
             {activeView === 'dashboard' && (
               <CommandDashboardView
                 onOpenIncident={handleOpenIncidentDetails}

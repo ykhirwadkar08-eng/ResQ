@@ -4,6 +4,26 @@ import { logActivity } from '../repositories/crisisRepo.js';
 
 const SEVERITY_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
+const COMPATIBLE_CATEGORIES = {
+  Medical: ['Medical Resources', 'Human Resources'],
+  Fire: ['Fire and Rescue', 'Medical Resources', 'Police and Security'],
+  Flood: ['Disaster Response', 'Fire and Rescue', 'Medical Resources', 'Human Resources'],
+  Accident: ['Medical Resources', 'Fire and Rescue', 'Police and Security'],
+  Other: [
+    'Medical Resources',
+    'Fire and Rescue',
+    'Police and Security',
+    'Disaster Response',
+    'Human Resources',
+  ],
+};
+
+export function isResourceCompatibleWithIncident(resource, incident) {
+  const allowed = COMPATIBLE_CATEGORIES[incident.category];
+  if (!allowed) return true;
+  return allowed.includes(resource.category);
+}
+
 export function withTransaction(db, fn) {
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -472,15 +492,31 @@ export function computeShortageWarnings(db) {
         .get(inc.id);
       const severity = inc.admin_verified_severity || latestAsmt?.threat_level || 'MEDIUM';
 
+      const enrichedGaps = gaps.map((gap) => {
+        const candidates = findReallocationCandidates(db, {
+          targetIncidentId: inc.id,
+          category: gap.category,
+        });
+        return {
+          ...gap,
+          candidates,
+          topRecommendation: candidates[0] || null,
+        };
+      });
+
       warnings.push({
         incidentId: inc.id,
         incidentCode: inc.incident_code,
+        category: inc.category,
         title: inc.title,
         location: inc.location_name,
+        status: inc.status,
         severity,
-        gaps,
+        gaps: enrichedGaps,
         recommendedAction:
-          'Review lower-priority incident allocations for potential reallocation or request mutual-aid units.',
+          enrichedGaps.some((g) => g.topRecommendation)
+            ? `Consider reallocating ${enrichedGaps.find((g) => g.topRecommendation).topRecommendation.unitCode} from ${enrichedGaps.find((g) => g.topRecommendation).topRecommendation.sourceIncidentCode}.`
+            : 'No suitable units available locally; request mutual-aid units.',
       });
     }
   }
@@ -501,6 +537,7 @@ export function findReallocationCandidates(db, { targetIncidentId, category }) {
       SELECT
         ra.id AS assignment_id,
         ra.incident_id AS source_incident_id,
+        ra.assignment_status,
         r.id AS resource_id,
         r.unit_code,
         r.name AS resource_name,
@@ -522,44 +559,65 @@ export function findReallocationCandidates(db, { targetIncidentId, category }) {
     `)
     .all(targetIncidentId, category);
 
-  return activeDeployments.map((row) => {
-    const sourceAsmt = db
-      .prepare('SELECT threat_level FROM incident_assessments WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1')
-      .get(row.source_incident_id);
-    const sourceSeverity = row.admin_verified_severity || sourceAsmt?.threat_level || 'MEDIUM';
-    const sourceRank = SEVERITY_RANK[sourceSeverity] || 2;
-    const distanceKm = Number(haversineKm(target.lat, target.lng, row.lat, row.lng).toFixed(2));
+  return activeDeployments
+    .filter((row) => isResourceCompatibleWithIncident({ category: row.category }, target))
+    .map((row) => {
+      const sourceAsmt = db
+        .prepare('SELECT threat_level FROM incident_assessments WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(row.source_incident_id);
+      const sourceSeverity = row.admin_verified_severity || sourceAsmt?.threat_level || 'MEDIUM';
+      const sourceRank = SEVERITY_RANK[sourceSeverity] || 2;
+      const distanceKm = Number(haversineKm(target.lat, target.lng, row.lat, row.lng).toFixed(2));
 
-    const sourceRemainingCount = db
-      .prepare(`
-        SELECT COUNT(*) AS cnt
-        FROM resource_assignments ra
-        JOIN resources r ON r.id = ra.resource_id
-        WHERE ra.incident_id = ? AND ra.assignment_status != 'Released' AND r.category = ? AND ra.resource_id != ?
-      `)
-      .get(row.source_incident_id, category, row.resource_id).cnt;
+      const sourceReq = db
+        .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+        .get(row.source_incident_id, category);
 
-    return {
-      assignmentId: row.assignment_id,
-      resourceId: row.resource_id,
-      unitCode: row.unit_code,
-      resourceName: row.resource_name || row.unit_code,
-      category: row.category,
-      type: row.type,
-      sourceIncidentId: row.source_incident_id,
-      sourceIncidentCode: row.source_incident_code,
-      sourceTitle: row.source_title,
-      sourceSeverity,
-      lowerPriorityThanTarget: sourceRank < targetSev,
-      distanceToTargetKm: distanceKm,
-      etaMinutes: estimateTravelMinutes(distanceKm),
-      sourceBecomesUnderResourced: sourceRemainingCount === 0,
-      impactWarning:
-        sourceRemainingCount === 0
-          ? `Removing ${row.unit_code} leaves ${row.source_incident_code} with 0 ${category} units.`
-          : `${row.source_incident_code} retains ${sourceRemainingCount} ${category} unit(s).`,
-    };
-  });
+      const sourceAssignedCount = db
+        .prepare(`
+          SELECT COUNT(*) AS cnt
+          FROM resource_assignments ra
+          JOIN resources r ON r.id = ra.resource_id
+          WHERE ra.incident_id = ? AND ra.assignment_status != 'Released' AND r.category = ?
+        `)
+        .get(row.source_incident_id, category).cnt;
+
+      const sourceRemainingCount = Math.max(0, sourceAssignedCount - 1);
+      const requiredQty = sourceReq?.required_quantity ?? 1;
+      const sourceShortageAfter = Math.max(0, requiredQty - sourceRemainingCount);
+
+      return {
+        assignmentId: row.assignment_id,
+        resourceId: row.resource_id,
+        unitCode: row.unit_code,
+        resourceName: row.resource_name || row.unit_code,
+        category: row.category,
+        type: row.type,
+        deploymentStatus: row.assignment_status,
+        sourceIncidentId: row.source_incident_id,
+        sourceIncidentCode: row.source_incident_code,
+        sourceTitle: row.source_title,
+        sourceSeverity,
+        lowerPriorityThanTarget: sourceRank < targetSev,
+        distanceToTargetKm: distanceKm,
+        etaMinutes: estimateTravelMinutes(distanceKm),
+        sourceRequiredQty: requiredQty,
+        sourceAssignedBefore: sourceAssignedCount,
+        sourceAssignedAfter: sourceRemainingCount,
+        sourceShortageAfter,
+        sourceBecomesUnderResourced: sourceShortageAfter > 0 || sourceRemainingCount === 0,
+        impactWarning:
+          sourceShortageAfter > 0
+            ? `${row.source_incident_code} will become under-resourced (shortage: ${sourceShortageAfter} ${category}).`
+            : `${row.source_incident_code} retains ${sourceRemainingCount} ${category} unit(s).`,
+      };
+    })
+    .sort((a, b) => {
+      if (a.lowerPriorityThanTarget !== b.lowerPriorityThanTarget) {
+        return a.lowerPriorityThanTarget ? -1 : 1;
+      }
+      return a.distanceToTargetKm - b.distanceToTargetKm;
+    });
 }
 
 export function reallocateResourceTransaction(
@@ -576,8 +634,20 @@ export function reallocateResourceTransaction(
       err.status = 404;
       throw err;
     }
-    if (!['VERIFIED', 'DISPATCHED', 'RESPONDING'].includes(toInc.status)) {
-      const err = new Error('Target incident must be verified before reallocation.');
+    if (['RESOLVED', 'REJECTED'].includes(fromInc.status) || ['RESOLVED', 'REJECTED'].includes(toInc.status)) {
+      const err = new Error('Only active incidents can participate in resource reallocation.');
+      err.status = 400;
+      throw err;
+    }
+    if (fromInc.id === toInc.id) {
+      const err = new Error('Source and destination incidents must be different.');
+      err.status = 400;
+      throw err;
+    }
+    if (!isResourceCompatibleWithIncident(resource, toInc)) {
+      const err = new Error(
+        `${resource.unit_code} (${resource.category}) is not compatible with ${toInc.category} incident ${toInc.incident_code}.`,
+      );
       err.status = 400;
       throw err;
     }
@@ -586,10 +656,22 @@ export function reallocateResourceTransaction(
       .prepare("SELECT * FROM resource_assignments WHERE resource_id = ? AND incident_id = ? AND assignment_status != 'Released'")
       .get(resourceId, fromIncidentId);
     if (!activeAsg) {
-      const err = new Error('Active assignment not found for reallocation.');
+      const err = new Error(`${resource.unit_code} is no longer actively assigned to ${fromInc.incident_code}.`);
       err.status = 409;
       throw err;
     }
+
+    syncIncidentRequirements(db, fromInc.id);
+    syncIncidentRequirements(db, toInc.id);
+    const sourceReqBefore = db
+      .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+      .get(fromInc.id, resource.category);
+    const destReqBefore = db
+      .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+      .get(toInc.id, resource.category);
+
+    const sourceBeforeShortage = sourceReqBefore?.shortage_quantity ?? 0;
+    const destBeforeShortage = destReqBefore?.shortage_quantity ?? 0;
 
     const now = new Date().toISOString();
     db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE id = ?").run(
@@ -620,9 +702,10 @@ export function reallocateResourceTransaction(
 
     db.prepare("UPDATE resources SET status = 'Deployed', updated_at = ? WHERE id = ?").run(now, resource.id);
 
-    if (toInc.status === 'VERIFIED') {
-      db.prepare("UPDATE incidents SET status = 'DISPATCHED', updated_at = ? WHERE id = ?").run(now, toInc.id);
-    }
+    const nextDestStatus = ['REPORTED', 'UNDER_REVIEW', 'VERIFIED'].includes(toInc.status)
+      ? 'DISPATCHED'
+      : toInc.status;
+    db.prepare('UPDATE incidents SET status = ?, updated_at = ? WHERE id = ?').run(nextDestStatus, now, toInc.id);
 
     db.prepare(`
       INSERT INTO incident_updates (id, incident_id, status, note, actor_id, actor_role, created_at)
@@ -642,7 +725,7 @@ export function reallocateResourceTransaction(
     `).run(
       `upd-${crypto.randomUUID().slice(0, 8)}`,
       toInc.id,
-      toInc.status === 'VERIFIED' ? 'DISPATCHED' : toInc.status,
+      nextDestStatus,
       `Reallocated ${resource.unit_code} from ${fromInc.incident_code} (ETA ~${eta} min)`,
       user.sub,
       user.role,
@@ -651,6 +734,16 @@ export function reallocateResourceTransaction(
 
     syncIncidentRequirements(db, fromInc.id);
     syncIncidentRequirements(db, toInc.id);
+
+    const sourceReqAfter = db
+      .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+      .get(fromInc.id, resource.category);
+    const destReqAfter = db
+      .prepare('SELECT * FROM resource_requirements WHERE incident_id = ? AND resource_category = ?')
+      .get(toInc.id, resource.category);
+
+    const sourceAfterShortage = sourceReqAfter?.shortage_quantity ?? 0;
+    const destAfterShortage = destReqAfter?.shortage_quantity ?? 0;
 
     recordStatusHistory(db, {
       resourceId: resource.id,
@@ -667,11 +760,56 @@ export function reallocateResourceTransaction(
       entityId: newAsgId,
       details: {
         unitCode: resource.unit_code,
+        category: resource.category,
         fromIncidentCode: fromInc.incident_code,
         toIncidentCode: toInc.incident_code,
+        sourceAfterShortage,
+        destAfterShortage,
       },
     });
 
-    return { assignmentId: newAsgId, distanceKm: dist, etaMinutes: eta };
+    if (sourceAfterShortage > sourceBeforeShortage) {
+      logActivity(db, {
+        actor: user,
+        action: 'SHORTAGE_CREATED',
+        entityType: 'incident',
+        entityId: fromInc.id,
+        details: {
+          incidentCode: fromInc.incident_code,
+          category: resource.category,
+          shortage: sourceAfterShortage,
+          unitCode: resource.unit_code,
+        },
+      });
+    }
+    if (destBeforeShortage > 0 && destAfterShortage === 0) {
+      logActivity(db, {
+        actor: user,
+        action: 'SHORTAGE_RESOLVED',
+        entityType: 'incident',
+        entityId: toInc.id,
+        details: {
+          incidentCode: toInc.incident_code,
+          category: resource.category,
+          unitCode: resource.unit_code,
+        },
+      });
+    }
+
+    return {
+      assignmentId: newAsgId,
+      distanceKm: dist,
+      etaMinutes: eta,
+      summary: {
+        unitCode: resource.unit_code,
+        category: resource.category,
+        fromIncidentCode: fromInc.incident_code,
+        toIncidentCode: toInc.incident_code,
+        sourceBeforeShortage,
+        sourceAfterShortage,
+        destBeforeShortage,
+        destAfterShortage,
+      },
+    };
   });
 }

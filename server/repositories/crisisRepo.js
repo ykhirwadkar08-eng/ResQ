@@ -115,12 +115,28 @@ export function listEnrichedIncidents(db, { includeAdminFields = false } = {}) {
     });
   }
 
+  const allReqs = db.prepare('SELECT * FROM resource_requirements').all();
+  const reqsByIncident = new Map();
+  for (const r of allReqs) {
+    if (!reqsByIncident.has(r.incident_id)) reqsByIncident.set(r.incident_id, []);
+    reqsByIncident.get(r.incident_id).push({
+      id: r.id,
+      resourceCategory: r.resource_category,
+      requiredQuantity: r.required_quantity,
+      assignedQuantity: r.assigned_quantity,
+      shortageQuantity: Math.max(0, r.required_quantity - r.assigned_quantity),
+    });
+  }
+
   return incidents.map((inc) => {
     const incAssessments = assessmentsByIncident.get(inc.id) || [];
     const latestAssessment = incAssessments[0] || null;
     const incUpdates = updatesByIncident.get(inc.id) || [];
     const incAssignments = assignmentsByIncident.get(inc.id) || [];
     const activeAssignments = incAssignments.filter((a) => a.assignmentStatus !== 'Released');
+    const incReqs = reqsByIncident.get(inc.id) || [];
+    const totalShortage = incReqs.reduce((sum, r) => sum + r.shortageQuantity, 0);
+    const isActive = !['RESOLVED', 'REJECTED'].includes(inc.status);
 
     const base = {
       id: inc.id,
@@ -148,6 +164,12 @@ export function listEnrichedIncidents(db, { includeAdminFields = false } = {}) {
       updates: incUpdates,
       assignments: incAssignments,
       assignedUnitIds: activeAssignments.map((a) => a.resourceId).filter(Boolean),
+      requirements: incReqs,
+      shortageSummary: {
+        underResourced: isActive && totalShortage > 0,
+        shortageCount: totalShortage,
+        missingCategories: incReqs.filter((r) => r.shortageQuantity > 0),
+      },
     };
 
     if (includeAdminFields) {
@@ -263,6 +285,26 @@ export function listResourceRequirements(db) {
       assignedQuantity: row.assigned_quantity,
       shortageQuantity: row.shortage_quantity,
       updatedAt: row.updated_at,
+    }));
+}
+
+export function listReallocationHistory(db) {
+  return db
+    .prepare(`
+      SELECT * FROM activity_logs
+      WHERE action IN ('RESOURCE_REALLOCATED', 'SHORTAGE_CREATED', 'SHORTAGE_RESOLVED', 'SIMULATION_INITIALIZED', 'SIMULATION_CRITICAL_INCIDENT')
+      ORDER BY created_at DESC
+      LIMIT 40
+    `)
+    .all()
+    .map((row) => ({
+      id: row.id,
+      actorEmail: row.actor_email || 'system',
+      action: row.action,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      details: parseJsonSafe(row.details_json, {}),
+      createdAt: row.created_at,
     }));
 }
 

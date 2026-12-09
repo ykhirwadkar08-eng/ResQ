@@ -28,6 +28,8 @@ export function CrisisProvider({ children }) {
     resourceMetrics: null,
     resourceRequirements: [],
     shortageWarnings: [],
+    globalThreat: null,
+    reallocationHistory: [],
     responseTeams: [],
     volunteers: [],
     shelters: [],
@@ -68,6 +70,8 @@ export function CrisisProvider({ children }) {
           resourceMetrics: boot.resourceMetrics || null,
           resourceRequirements: boot.resourceRequirements || [],
           shortageWarnings: boot.shortageWarnings || [],
+          globalThreat: boot.globalThreat || null,
+          reallocationHistory: boot.reallocationHistory || [],
           responseTeams: boot.responseTeams || [],
           volunteers: boot.volunteers || [],
           shelters: boot.shelters || [],
@@ -248,6 +252,24 @@ export function CrisisProvider({ children }) {
     [refreshData],
   );
 
+  const adminInitSimulation = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/init', { method: 'POST' });
+    await refreshData({ silent: true });
+    return res;
+  }, [refreshData]);
+
+  const adminSimulateCriticalIncident = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/critical-incident', { method: 'POST' });
+    await refreshData({ silent: true });
+    return res;
+  }, [refreshData]);
+
+  const adminResetSimulation = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/reset', { method: 'POST' });
+    await refreshData({ silent: true });
+    return res;
+  }, [refreshData]);
+
   const adminCreateShelter = useCallback(
     async (payload) => {
       await apiRequest('/api/admin/shelters', {
@@ -359,6 +381,9 @@ export function CrisisProvider({ children }) {
         adminSetResourceRequirement,
         adminGetReallocationCandidates,
         adminReallocateResource,
+        adminInitSimulation,
+        adminSimulateCriticalIncident,
+        adminResetSimulation,
         adminCreateShelter,
         adminUpdateShelter,
         adminCreateTeam,
