@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import CitizenPortal from './components/CitizenPortal';
+import ResponderDashboard from './components/ResponderDashboard';
 import { CrisisProvider, useCrisis } from './context/CrisisContext';
 
 const TABS = [
@@ -20,12 +21,6 @@ const TABS = [
   { id: 'responder', label: 'Responder Command', icon: Radio },
   { id: 'shelters', label: 'Shelters & Safety', icon: Building2 },
 ];
-
-const PRIORITY_STYLES = {
-  Critical: 'border-red-500/50 bg-red-500/15 text-red-400',
-  High: 'border-amber-400/50 bg-amber-400/15 text-amber-300',
-  Moderate: 'border-slate-600 bg-slate-800 text-slate-300',
-};
 
 function CommandCenterShell() {
   const [activeTab, setActiveTab] = useState('responder');
@@ -255,109 +250,7 @@ function CommandCenterShell() {
         {/* Tab Views */}
         {activeTab === 'citizen' && <CitizenPortal />}
 
-        {activeTab === 'responder' && (
-          <section className={cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
-              <div>
-                <h1 className="text-lg font-bold text-white">Responder Command</h1>
-                <p className="text-sm text-slate-400">
-                  Tactical dispatch queue, unit allocation, and live cross-tab synchronized state.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <span className="rounded-md border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-red-400">
-                  {activeIncidentsCount} Active
-                </span>
-                <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-emerald-400">
-                  {availableUnits} Units Ready
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <div>
-                <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Incident Queue ({incidents.length})
-                </h2>
-                <div className="space-y-2">
-                  {incidents.map((inc) => (
-                    <div
-                      key={inc.id}
-                      className={
-                        isLiteMode
-                          ? 'flex items-center justify-between gap-3 rounded-md border border-white p-3'
-                          : 'flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3'
-                      }
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-300">
-                            {inc.id}
-                          </span>
-                          <span
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                              PRIORITY_STYLES[inc.priority] || PRIORITY_STYLES.Moderate
-                            }`}
-                          >
-                            {inc.priority}
-                          </span>
-                          <span className="text-xs text-slate-400">{inc.status}</span>
-                        </div>
-                        <p className="mt-1 truncate text-sm font-medium text-white">
-                          {inc.title}
-                        </p>
-                        <p className="text-xs text-slate-400">{inc.location}</p>
-                      </div>
-                      <span className="shrink-0 rounded bg-slate-800 px-2 py-1 text-xs font-medium text-slate-300">
-                        {inc.assignedUnitIds.length} Units
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Fleet &amp; Squad Readiness ({resources.length})
-                </h2>
-                <div className="space-y-2">
-                  {resources.map((res) => (
-                    <div
-                      key={res.id}
-                      className={
-                        isLiteMode
-                          ? 'flex items-center justify-between gap-3 rounded-md border border-white p-3'
-                          : 'flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3'
-                      }
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-white">
-                            {res.unitCode}
-                          </span>
-                          <span className="text-xs text-slate-400">{res.type}</span>
-                        </div>
-                        <p className="mt-0.5 truncate text-xs text-slate-400">
-                          {res.stationName}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${
-                          res.status === 'Available'
-                            ? 'bg-emerald-400/15 text-emerald-400'
-                            : 'bg-amber-400/15 text-amber-300'
-                        }`}
-                      >
-                        {res.status}
-                        {res.assignedIncidentId ? ` · ${res.assignedIncidentId}` : ''}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
+        {activeTab === 'responder' && <ResponderDashboard />}
 
         {activeTab === 'shelters' && (
           <section className={cardClass}>
