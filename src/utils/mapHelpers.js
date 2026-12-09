@@ -23,7 +23,6 @@ export const PUNE_ZONE_COORDS = {
   Yerwada: { lat: 18.5529, lng: 73.8797 },
 };
 
-/** Compute great-circle distance in kilometers between two lat/lng points. */
 export function haversineDistanceKm(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const R = 6371;
@@ -38,18 +37,37 @@ export function haversineDistanceKm(lat1, lng1, lat2, lng2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/** Build a glowing circular marker icon for Critical, Moderate/High, or Resolved incidents. */
-export function createIncidentIcon(priority, isSelected = false, status = 'Active') {
-  const isResolved = status === 'Resolved';
-  const color = isResolved
-    ? '#10b981'
-    : priority === 'Critical'
-      ? '#ef4444'
-      : '#f59e0b';
-  const symbol = isResolved ? '+' : priority === 'Critical' ? '!' : '▲';
+export function estimateTravelMinutes(distanceKm, avgSpeedKmh = 25) {
+  if (typeof distanceKm !== 'number' || Number.isNaN(distanceKm)) return null;
+  return Math.max(2, Math.round((distanceKm / avgSpeedKmh) * 60));
+}
+
+/** Build a circular threat-level icon (LOW=green, MEDIUM=yellow, HIGH=orange, CRITICAL=red). */
+export function createIncidentIcon(threatLevelOrPriority, isSelected = false, status = 'REPORTED') {
+  const upper = String(threatLevelOrPriority || 'MEDIUM').toUpperCase();
+  const isResolved = status === 'RESOLVED';
+
+  let color = '#eab308'; // MEDIUM yellow
+  let symbol = '▲';
+  if (isResolved) {
+    color = '#10b981';
+    symbol = '✓';
+  } else if (upper === 'CRITICAL') {
+    color = '#ef4444';
+    symbol = '!';
+  } else if (upper === 'HIGH') {
+    color = '#f97316';
+    symbol = '!';
+  } else if (upper === 'LOW') {
+    color = '#22c55e';
+    symbol = '•';
+  }
+
   const size = isSelected ? 36 : 30;
   const half = size / 2;
-  const selectedRing = isSelected ? 'box-shadow:0 0 0 3px #60a5fa, 0 0 18px ' + color + ';' : `box-shadow:0 0 14px ${color}99;`;
+  const ring = isSelected
+    ? `box-shadow:0 0 0 3px #60a5fa, 0 0 18px ${color};`
+    : `box-shadow:0 0 14px ${color}99;`;
 
   return L.divIcon({
     className: 'aegis-div-icon',
@@ -59,11 +77,11 @@ export function createIncidentIcon(priority, isSelected = false, status = 'Activ
     html: `
       <div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
         ${
-          !isResolved
+          !isResolved && (upper === 'CRITICAL' || upper === 'HIGH')
             ? `<span class="aegis-pulse-ring" style="position:absolute;width:${size + 4}px;height:${size + 4}px;border-radius:9999px;background:${color};opacity:0.35;"></span>`
             : ''
         }
-        <span style="position:relative;width:${size - 4}px;height:${size - 4}px;border-radius:9999px;background:${color};border:2px solid rgba(255,255,255,0.9);color:#ffffff;font-size:${isResolved ? '15px' : '12px'};font-weight:900;display:flex;align-items:center;justify-content:center;line-height:1;${selectedRing}">
+        <span style="position:relative;width:${size - 4}px;height:${size - 4}px;border-radius:9999px;background:${color};border:2px solid rgba(255,255,255,0.92);color:#ffffff;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center;line-height:1;${ring}">
           ${symbol}
         </span>
       </div>
@@ -71,14 +89,13 @@ export function createIncidentIcon(priority, isSelected = false, status = 'Activ
   });
 }
 
-/** Build a Leaflet divIcon badge for an emergency response unit. */
 export function createUnitIcon(unitCode, status, isHighlighted = false) {
   const bg =
     status === 'Available'
       ? '#1d4ed8'
-      : status === 'Dispatched'
-        ? '#0284c7'
-        : '#2563eb';
+      : status === 'Unavailable'
+        ? '#475569'
+        : '#0284c7';
   const border = isHighlighted
     ? '#34d399'
     : status === 'Available'
@@ -90,8 +107,8 @@ export function createUnitIcon(unitCode, status, isHighlighted = false) {
 
   return L.divIcon({
     className: 'aegis-div-icon',
-    iconSize: [58, 24],
-    iconAnchor: [29, 12],
+    iconSize: [60, 24],
+    iconAnchor: [30, 12],
     popupAnchor: [0, -12],
     html: `
       <div style="background:${bg};color:#ffffff;border:1.5px solid ${border};border-radius:9999px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:0.03em;text-align:center;white-space:nowrap;box-shadow:${glow};">
@@ -101,11 +118,52 @@ export function createUnitIcon(unitCode, status, isHighlighted = false) {
   });
 }
 
-/** Build a Leaflet divIcon for a relief shelter (shield or capacity badge). */
-export function createShelterIcon(occupancyPct = null) {
+export function createTeamIcon(teamCode) {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [74, 22],
+    iconAnchor: [37, 11],
+    popupAnchor: [0, -11],
+    html: `
+      <div style="background:#4338ca;color:#ffffff;border:1.5px solid #a5b4fc;border-radius:6px;padding:2px 6px;font-size:9px;font-weight:800;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.6);">
+        ${teamCode}
+      </div>
+    `,
+  });
+}
+
+export function createVolunteerIcon(initials) {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    popupAnchor: [0, -12],
+    html: `
+      <div style="width:24px;height:24px;border-radius:9999px;background:#0d9488;border:2px solid #99f6e4;color:#ffffff;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(13,148,136,0.5);">
+        ${initials}
+      </div>
+    `,
+  });
+}
+
+export function createShelterIcon(occupancyPct = null, availabilityStatus = 'open') {
+  if (availabilityStatus === 'unsafe' || availabilityStatus === 'unavailable') {
+    return L.divIcon({
+      className: 'aegis-div-icon',
+      iconSize: [34, 28],
+      iconAnchor: [17, 14],
+      popupAnchor: [0, -14],
+      html: `
+        <div style="width:34px;height:28px;border-radius:8px;background:#475569;border:2px solid #fca5a5;display:flex;align-items:center;justify-content:center;color:#fca5a5;font-size:9px;font-weight:800;">
+          OFF
+        </div>
+      `,
+    });
+  }
+
   if (typeof occupancyPct === 'number') {
-    const isFull = occupancyPct >= 100;
-    const isAmber = occupancyPct >= 75 && occupancyPct < 100;
+    const isFull = occupancyPct >= 100 || availabilityStatus === 'full';
+    const isAmber = occupancyPct >= 75 && !isFull;
     const bg = isFull ? '#dc2626' : isAmber ? '#d97706' : '#059669';
     const border = isFull ? '#fca5a5' : isAmber ? '#fde68a' : '#6ee7b7';
 
@@ -116,7 +174,7 @@ export function createShelterIcon(occupancyPct = null) {
       popupAnchor: [0, -15],
       html: `
         <div style="width:32px;height:30px;border-radius:8px;background:${bg};border:2px solid ${border};display:flex;align-items:center;justify-content:center;color:#ffffff;font-size:10px;font-weight:800;box-shadow:0 2px 10px rgba(0,0,0,0.6);">
-          ${isFull ? 'FULL' : `${Math.round(pctText(occupancyPct))}%`}
+          ${isFull ? 'FULL' : `${Math.round(Math.max(0, Math.min(100, occupancyPct)))}%`}
         </div>
       `,
     });
@@ -138,11 +196,6 @@ export function createShelterIcon(occupancyPct = null) {
   });
 }
 
-function pctText(val) {
-  return Math.max(0, Math.min(100, val));
-}
-
-/** Build a Leaflet divIcon for the citizen's selected SOS pin. */
 export function createReportPinIcon() {
   return L.divIcon({
     className: 'aegis-div-icon',
@@ -153,6 +206,21 @@ export function createReportPinIcon() {
       <div style="position:relative;width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
         <span style="position:absolute;width:26px;height:26px;border-radius:9999px;background:rgba(251,191,36,0.28);border:1.5px solid #fbbf24;"></span>
         <span style="position:relative;width:12px;height:12px;border-radius:9999px;background:#fbbf24;border:2px solid #020617;box-shadow:0 0 12px #fbbf24;"></span>
+      </div>
+    `,
+  });
+}
+
+export function createUserLocationIcon() {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -14],
+    html: `
+      <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+        <span class="aegis-pulse-ring" style="position:absolute;width:24px;height:24px;border-radius:9999px;background:#38bdf8;opacity:0.45;"></span>
+        <span style="position:relative;width:13px;height:13px;border-radius:9999px;background:#0ea5e9;border:2.5px solid #ffffff;box-shadow:0 0 10px #38bdf8;"></span>
       </div>
     `,
   });
