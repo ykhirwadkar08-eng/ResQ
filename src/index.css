@@ -85,3 +85,78 @@ body {
 .aegis-pulse-ring {
   animation: aegis-pulse 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
 }
+
+/* Liquid Glass navigation & utility surface */
+.aegis-liquid-glass {
+  background: linear-gradient(
+    135deg,
+    rgba(11, 19, 40, 0.84) 0%,
+    rgba(7, 13, 29, 0.92) 100%
+  );
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px -8px rgba(2, 6, 23, 0.65);
+}
+
+/* Glass Shatter brief reveal for non-critical views */
+@keyframes aegis-glass-shatter {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+    clip-path: polygon(0 0, 100% 0, 98% 100%, 2% 100%);
+    filter: brightness(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    filter: brightness(1);
+  }
+}
+
+.aegis-glass-shatter {
+  animation: aegis-glass-shatter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Pond ripple decorative wave */
+@keyframes aegis-pond-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.aegis-pond-ripple {
+  animation: aegis-pond-ripple 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Book flip subtle page turn for guided safety content */
+@keyframes aegis-book-flip {
+  0% {
+    opacity: 0.35;
+    transform: perspective(900px) rotateY(-8deg) translateX(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) translateX(0);
+  }
+}
+
+.aegis-book-flip {
+  animation: aegis-book-flip 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-pulse-ring,
+  .aegis-glass-shatter,
+  .aegis-pond-ripple,
+  .aegis-book-flip {
+    animation: none !important;
+  }
+}
