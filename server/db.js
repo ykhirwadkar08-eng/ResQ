@@ -417,6 +417,29 @@ function seedExpandedFleet(db) {
       r[9], r[10], r[9], r[10], r[11], JSON.stringify(r[12]), now, now,
     );
   }
+
+  // 12 Reserved resources held specifically for extreme emergencies
+  const extremeReserveFleet = [
+    ['res-20', 'AMB-R01', 'Extreme Reserve ALS Ambulance R01', 'Medical Resources', 'Advanced life support ambulances', 'Mass-casualty ALS reserve unit', 1, 'Pune Central Emergency Reserve', 'Reserved', 18.5236, 73.8482, '+91 20 2550 9001', { vehicleCode: 'MH-12-ER-101', reserveTier: 'Extreme Emergency' }],
+    ['res-21', 'AMB-R02', 'Extreme Reserve ALS Ambulance R02', 'Medical Resources', 'Advanced life support ambulances', 'ICU-equipped reserve ambulance', 1, 'Kothrud Emergency Reserve Depot', 'Reserved', 18.5041, 73.8112, '+91 20 2550 9002', { vehicleCode: 'MH-12-ER-102', reserveTier: 'Extreme Emergency' }],
+    ['res-22', 'AMB-R03', 'Extreme Reserve Trauma Ambulance R03', 'Medical Resources', 'Basic life support ambulances', 'High-capacity trauma transport reserve', 1, 'Hadapsar Emergency Reserve', 'Reserved', 18.5112, 73.9218, '+91 20 2550 9003', { vehicleCode: 'MH-12-ER-103', reserveTier: 'Extreme Emergency' }],
+    ['res-23', 'AMB-R04', 'Extreme Reserve Medevac Unit R04', 'Medical Resources', 'Medical response vehicles', 'Disaster triage & mobile medical reserve', 1, 'Viman Nagar Reserve Hub', 'Reserved', 18.5655, 73.9112, '+91 20 2550 9004', { vehicleCode: 'MH-12-ER-104', reserveTier: 'Extreme Emergency' }],
+    ['res-24', 'FT-R01', 'Extreme Reserve Heavy Fire Tender R01', 'Fire and Rescue', 'Fire engines', 'High-volume foam & industrial fire reserve', 1, 'Bhosari Industrial Fire Reserve', 'Reserved', 18.6254, 73.8492, '101', { vehicleCode: 'MH-12-ER-201', reserveTier: 'Extreme Emergency' }],
+    ['res-25', 'FT-R02', 'Extreme Reserve Aerial Ladder FT-R02', 'Fire and Rescue', 'Fire engines', 'High-rise 54m hydraulic ladder reserve', 1, 'Shivajinagar Central Fire Reserve', 'Reserved', 18.5322, 73.8519, '101', { vehicleCode: 'MH-12-ER-202', reserveTier: 'Extreme Emergency' }],
+    ['res-26', 'FT-R03', 'Extreme Reserve Hazmat Tender FT-R03', 'Fire and Rescue', 'Fire response vehicles', 'Chemical & hazardous materials reserve unit', 1, 'Hinjewadi Phase 3 Fire Reserve', 'Reserved', 18.5872, 73.7365, '101', { vehicleCode: 'MH-12-ER-203', reserveTier: 'Extreme Emergency' }],
+    ['res-27', 'FR-R01', 'Extreme Reserve Collapse Rescue FR-R01', 'Fire and Rescue', 'Rescue vehicles', 'Urban structural collapse & heavy lifting reserve', 1, 'Swargate Heavy Rescue Reserve', 'Reserved', 18.4975, 73.8615, '101', { vehicleCode: 'MH-12-ER-301', reserveTier: 'Extreme Emergency' }],
+    ['res-28', 'FR-R02', 'Extreme Reserve Swiftwater Rescue FR-R02', 'Fire and Rescue', 'Rescue vehicles', 'Severe flood & dam-breach rescue reserve', 1, 'Sangamwadi Flood Reserve', 'Reserved', 18.5345, 73.8675, '101', { vehicleCode: 'MH-12-ER-302', reserveTier: 'Extreme Emergency' }],
+    ['res-29', 'POL-R01', 'Extreme Reserve Command Escort POL-R01', 'Police and Security', 'Police response vehicles', 'Mass-evacuation corridor & security reserve', 1, 'Pune Police HQ Reserve', 'Reserved', 18.5265, 73.8545, '112', { vehicleCode: 'MH-12-ER-401', reserveTier: 'Extreme Emergency' }],
+    ['res-30', 'POL-R02', 'Extreme Reserve Traffic Unit POL-R02', 'Police and Security', 'Traffic management units', 'Highway blockade & emergency lane reserve', 1, 'Yerwada Traffic Reserve', 'Reserved', 18.5502, 73.8825, '112', { vehicleCode: 'MH-12-ER-402', reserveTier: 'Extreme Emergency' }],
+    ['res-31', 'NDRF-R01', 'Extreme Reserve NDRF Mobile Command R01', 'Disaster Response', 'Disaster response vehicles', 'Satellite comms & extreme disaster command van', 1, 'NDRF Pune Sector Reserve', 'Reserved', 18.5442, 73.8195, '1078', { vehicleCode: 'NDRF-ER-501', reserveTier: 'Extreme Emergency' }],
+  ];
+
+  for (const r of extremeReserveFleet) {
+    insertStmt.run(
+      r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+      r[9], r[10], r[9], r[10], r[11], JSON.stringify(r[12]), now, now,
+    );
+  }
 }
 
 function seedIfEmpty(db) {

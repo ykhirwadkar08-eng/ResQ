@@ -73,9 +73,18 @@ export default function AdminCrisisMapView({ compact = false, onSelectIncident }
     [simulationState?.dispatches, vehicleFilter],
   );
 
+  const ambientPatrols = useMemo(
+    () => (simulationState?.ambientPatrols || []).filter((p) => matchesVehicleFilter(p, vehicleFilter)),
+    [simulationState?.ambientPatrols, vehicleFilter],
+  );
+
   const activeDispatchResourceIds = useMemo(
-    () => new Set((simulationState?.dispatches || []).map((d) => d.resourceId)),
-    [simulationState?.dispatches],
+    () =>
+      new Set([
+        ...(simulationState?.dispatches || []).map((d) => d.resourceId),
+        ...(simulationState?.ambientPatrols || []).map((p) => p.resourceId),
+      ]),
+    [simulationState?.dispatches, simulationState?.ambientPatrols],
   );
 
   const filteredBaseResources = useMemo(
@@ -305,6 +314,34 @@ export default function AdminCrisisMapView({ compact = false, onSelectIncident }
                       </p>
                       <p className="text-[10px] font-bold uppercase text-amber-700">
                         SIMULATED MOVEMENT — DEMO MODE
+                      </p>
+                    </div>
+                  </Popup>
+                </Marker>
+              ))}
+
+            {layers.vehicles &&
+              ambientPatrols.map((p) => (
+                <Marker
+                  key={`patrol-${p.id}`}
+                  position={[p.currentLat, p.currentLng]}
+                  icon={createVehicleMarkerIcon(p)}
+                >
+                  <Popup>
+                    <div className="min-w-[200px] space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{p.unitCode}</span>
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          PATROL
+                        </span>
+                      </div>
+                      <p className="text-slate-700">{p.resourceType}</p>
+                      <p className="text-slate-600">Base: {p.stationName}</p>
+                      <p className="text-slate-600">
+                        Simulated Location: {p.currentLat.toFixed(4)}, {p.currentLng.toFixed(4)}
+                      </p>
+                      <p className="text-[10px] font-bold uppercase text-amber-700">
+                        AMBIENT PATROL — DEMO SHOW
                       </p>
                     </div>
                   </Popup>

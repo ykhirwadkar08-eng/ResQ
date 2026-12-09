@@ -128,6 +128,7 @@ const simulationRuntime = {
   onSceneDelayTicks: 2,
   routeSteps: 18,
   demoSpeedScale: 12,
+  patrolTick: 0,
 };
 
 export function classifyVehicleRole(resource) {
@@ -578,6 +579,71 @@ export function listVehicleDispatches(db, { incidentIds = null } = {}) {
   });
 }
 
+function buildAmbientPatrolLoop(baseLat, baseLng, radiusDeg = 0.011, points = 24) {
+  const coords = [];
+  for (let i = 0; i < points; i++) {
+    const theta = (i / points) * Math.PI * 2;
+    const lat = Number((baseLat + Math.sin(theta) * radiusDeg * 0.85).toFixed(6));
+    const lng = Number((baseLng + Math.cos(theta) * radiusDeg * 1.15).toFixed(6));
+    coords.push([lat, lng]);
+  }
+  return coords;
+}
+
+export function listAmbientPatrols(db) {
+  const candidates = db
+    .prepare(`
+      SELECT r.*
+      FROM resources r
+      WHERE r.status = 'Available'
+        AND (r.category = 'Medical Resources' OR r.category = 'Fire and Rescue')
+        AND NOT EXISTS (
+          SELECT 1 FROM vehicle_dispatches vd
+          WHERE vd.resource_id = r.id AND vd.vehicle_status != 'AVAILABLE'
+        )
+      ORDER BY r.id ASC
+    `)
+    .all();
+
+  const ambulances = candidates.filter((r) => classifyVehicleRole(r) === 'AMBULANCE').slice(0, 2);
+  const fireTrucks = candidates.filter((r) => classifyVehicleRole(r) === 'FIRE_ENGINE').slice(0, 2);
+  const patrolUnits = [...ambulances, ...fireTrucks];
+
+  return patrolUnits.map((r, unitIdx) => {
+    const bLat = r.base_lat ?? r.lat;
+    const bLng = r.base_lng ?? r.lng;
+    const loop = buildAmbientPatrolLoop(bLat, bLng, 0.01 + unitIdx * 0.002, 24);
+    const idx = (simulationRuntime.patrolTick + unitIdx * 6) % loop.length;
+    const nextIdx = (idx + 1) % loop.length;
+    const [currentLat, currentLng] = loop[idx];
+    const [nextLat, nextLng] = loop[nextIdx];
+    const headingDeg = calculateBearingDeg(currentLat, currentLng, nextLat, nextLng);
+    const role = classifyVehicleRole(r);
+
+    return {
+      id: `patrol-${r.id}`,
+      resourceId: r.id,
+      unitCode: r.unit_code,
+      resourceName: r.name,
+      category: r.category,
+      resourceType: r.type,
+      vehicleRole: role,
+      stationName: r.station_name,
+      vehicleStatus: 'PATROL',
+      baseLat: bLat,
+      baseLng: bLng,
+      currentLat,
+      currentLng,
+      headingDeg,
+      routeCoords: loop,
+      avgSpeedKmh: getAverageSpeedForResource(r),
+      isSimulatedMovement: true,
+      isAmbientPatrol: true,
+      simulationLabel: 'AMBIENT PATROL — DEMO SHOW',
+    };
+  });
+}
+
 export function getSimulationState(db, { incidentIds = null } = {}) {
   return {
     paused: simulationRuntime.paused,
@@ -585,6 +651,7 @@ export function getSimulationState(db, { incidentIds = null } = {}) {
     speedMultiplier: simulationRuntime.demoSpeedScale,
     vehicleSpeedsKmh: VEHICLE_SPEEDS_KMH,
     dispatches: listVehicleDispatches(db, { incidentIds }),
+    ambientPatrols: incidentIds ? [] : listAmbientPatrols(db),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -813,8 +880,12 @@ export function startCentralSimulationLoop() {
     try {
       const db = getDb();
       const { changed, transitionedIncidents } = stepSimulationTick(db);
-      if (changed) {
-        broadcastEvent('simulation:tick', getSimulationState(db));
+      if (!simulationRuntime.paused) {
+        simulationRuntime.patrolTick = (simulationRuntime.patrolTick + 1) % 2400;
+      }
+      const state = getSimulationState(db);
+      if (changed || (!simulationRuntime.paused && state.ambientPatrols.length > 0)) {
+        broadcastEvent('simulation:tick', state);
         if (transitionedIncidents) {
           broadcastEvent('incident:updated', { source: 'simulation' });
           broadcastEvent('resource:updated', { source: 'simulation' });

@@ -69,10 +69,15 @@ export default function CommandDashboardView({
   onNavigate,
 }) {
   const { incidents, resources, shelters, metrics, simulationState, isLiteMode } = useCrisis();
-  const simDispatches = simulationState?.dispatches || [];
+  const simDispatches = useMemo(() => simulationState?.dispatches || [], [simulationState?.dispatches]);
+  const ambientPatrols = useMemo(() => simulationState?.ambientPatrols || [], [simulationState?.ambientPatrols]);
   const simDispatchResourceIds = useMemo(
-    () => new Set(simDispatches.map((d) => d.resourceId)),
-    [simDispatches],
+    () =>
+      new Set([
+        ...simDispatches.map((d) => d.resourceId),
+        ...ambientPatrols.map((p) => p.resourceId),
+      ]),
+    [simDispatches, ambientPatrols],
   );
   const [renderNow] = useState(() => Date.now());
   const [selectedId, setSelectedId] = useState(null);
@@ -400,6 +405,28 @@ export default function CommandDashboardView({
                           </p>
                           <p className="text-[10px] font-bold text-amber-700">
                             SIMULATED MOVEMENT — DEMO MODE
+                          </p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  ))}
+
+                {showTeams &&
+                  ambientPatrols.map((p) => (
+                    <Marker
+                      key={`dash-patrol-${p.id}`}
+                      position={[p.currentLat, p.currentLng]}
+                      icon={createVehicleMarkerIcon(p)}
+                    >
+                      <Popup>
+                        <div className="min-w-[190px] space-y-1 text-xs">
+                          <p className="font-bold text-slate-900">
+                            {p.unitCode} · PATROL / STANDBY
+                          </p>
+                          <p className="text-slate-700">{p.resourceType}</p>
+                          <p className="text-slate-600">Base: {p.stationName}</p>
+                          <p className="text-[10px] font-bold text-amber-700">
+                            AMBIENT PATROL — DEMO SHOW
                           </p>
                         </div>
                       </Popup>

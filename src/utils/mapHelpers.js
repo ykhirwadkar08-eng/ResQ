@@ -320,7 +320,7 @@ export function createVehicleMarkerIcon(dispatch) {
     DISASTER_RESPONSE: { bg: '#ea580c', border: '#fed7aa', icon: '🚨', text: '#ffffff' },
   };
   const palette = palettes[role] || palettes.RESCUE;
-  const isMoving = status === 'EN_ROUTE' || status === 'DISPATCHED';
+  const isMoving = status === 'EN_ROUTE' || status === 'DISPATCHED' || status === 'PATROL';
 
   return L.divIcon({
     className: 'aegis-div-icon',
