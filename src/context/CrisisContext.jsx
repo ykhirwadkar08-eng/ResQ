@@ -6,11 +6,119 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { apiRequest, subscribeRealtimeStream } from '../lib/apiClient';
+import { apiRequest, isOfflineFallbackError, subscribeRealtimeStream } from '../lib/apiClient';
 import { useAuth } from './AuthContext';
 
 const LITE_MODE_KEY = 'resq_lite_mode_v1';
+const OFFLINE_STATE_KEY = 'resq_offline_state_v1';
 const CrisisContext = createContext(null);
+
+const DEFAULT_OFFLINE_DATA = {
+  incidents: [
+    {
+      id: 'INC-101',
+      category: 'Fire',
+      title: 'MSEDCL Transformer Fire & Smoke Near Karve Road',
+      description: 'High-voltage transformer sparked and ignited adjacent cables.',
+      status: 'DISPATCHED',
+      priority: 'Critical',
+      finalPriority: 'Critical',
+      citizenSeverity: 'Critical',
+      location: 'Kothrud, Pune',
+      lat: 18.5074,
+      lng: 73.8077,
+      injuriesCount: 2,
+      affectedCount: 15,
+      trappedCount: 0,
+      createdAt: new Date(Date.now() - 18 * 60000).toISOString(),
+    },
+    {
+      id: 'INC-102',
+      category: 'Flood',
+      title: 'Stormwater Underpass Flooding at Swargate',
+      description: 'Heavy waterlogging blocking arterial transit lanes.',
+      status: 'VERIFIED',
+      priority: 'High',
+      finalPriority: 'High',
+      citizenSeverity: 'High',
+      location: 'Swargate, Pune',
+      lat: 18.5018,
+      lng: 73.8636,
+      injuriesCount: 0,
+      affectedCount: 24,
+      trappedCount: 2,
+      createdAt: new Date(Date.now() - 11 * 60000).toISOString(),
+    },
+    {
+      id: 'INC-103',
+      category: 'Medical',
+      title: 'Acute Cardiac Emergency Near Koregaon Park',
+      description: 'Unresponsive commuter near transit stop; ALS ambulance requested.',
+      status: 'PENDING_VERIFICATION',
+      priority: 'Critical',
+      finalPriority: 'Critical',
+      citizenSeverity: 'Critical',
+      location: 'Koregaon Park, Pune',
+      lat: 18.5362,
+      lng: 73.894,
+      injuriesCount: 1,
+      affectedCount: 1,
+      trappedCount: 0,
+      createdAt: new Date(Date.now() - 4 * 60000).toISOString(),
+    },
+  ],
+  resources: [
+    { id: 'RES-1', name: 'FT-01 Fire Tender', category: 'Fire and Rescue', type: 'Fire engines', status: 'DISPATCHED', assignedIncidentId: 'INC-101', location: 'Kothrud', lat: 18.511, lng: 73.812 },
+    { id: 'RES-2', name: 'AMB-01 ALS Ambulance', category: 'Medical Resources', type: 'Advanced life support ambulances', status: 'AVAILABLE', assignedIncidentId: null, location: 'Shivajinagar', lat: 18.5308, lng: 73.8475 },
+    { id: 'RES-3', name: 'RESQ-04 Flood Unit', category: 'Disaster Response', type: 'Flood rescue boats', status: 'AVAILABLE', assignedIncidentId: null, location: 'Swargate', lat: 18.503, lng: 73.861 },
+    { id: 'RES-4', name: 'AMB-02 Trauma Unit', category: 'Medical Resources', type: 'Ambulances', status: 'AVAILABLE', assignedIncidentId: null, location: 'Bund Garden', lat: 18.535, lng: 73.882 },
+  ],
+  resourceMetrics: { total: 4, available: 3, dispatched: 1 },
+  resourceRequirements: [],
+  shortageWarnings: [],
+  globalThreat: { level: 'ELEVATED', score: 68 },
+  reallocationHistory: [],
+  responseTeams: [
+    { id: 'TEAM-1', name: 'Alpha Fire & Rescue', status: 'ACTIVE', membersCount: 8, baseLocation: 'Kothrud' },
+    { id: 'TEAM-2', name: 'Bravo Medical ALS', status: 'STANDBY', membersCount: 6, baseLocation: 'Shivajinagar' },
+  ],
+  volunteers: [
+    { id: 'VOL-1', name: 'Aarav Kulkarni', skill: 'First Aid', status: 'AVAILABLE', location: 'Kothrud' },
+  ],
+  shelters: [
+    { id: 'SH-1', name: 'MIT WPU Emergency Shelter', location: 'Kothrud, Pune', lat: 18.5177, lng: 73.8151, totalCapacity: 350, currentOccupancy: 140, status: 'OPEN', facilities: ['Medical Aid', 'Drinking Water', 'Power Backup'], contact: '+91 20 2543 1795' },
+    { id: 'SH-2', name: 'COEP Technological Relief Hall', location: 'Shivajinagar, Pune', lat: 18.5293, lng: 73.8565, totalCapacity: 400, currentOccupancy: 185, status: 'OPEN', facilities: ['Food', 'Medical Aid', 'Wi-Fi'], contact: '+91 20 2550 7000' },
+    { id: 'SH-3', name: 'Magarpatta Cybercity Transit Shelter', location: 'Hadapsar, Pune', lat: 18.5158, lng: 73.9272, totalCapacity: 500, currentOccupancy: 210, status: 'OPEN', facilities: ['Food', 'Drinking Water', 'Charging'], contact: '+91 20 2689 1000' },
+  ],
+  alerts: [
+    { id: 'ALT-1', level: 'CRITICAL', title: 'Kothrud Electrical Fire Advisory', message: 'Avoid Karve Road transformer corridor; emergency units on site.', createdAt: new Date().toISOString() },
+  ],
+  hazardZones: [],
+  metrics: { totalIncidents: 3, activeIncidents: 3, awaitingVerification: 1, dispatchedUnits: 1 },
+  activityLogs: [],
+  myReports: [],
+};
+
+function loadOfflineState() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT_OFFLINE_DATA, ...parsed };
+    }
+  } catch {
+    // ignore parse errors
+  }
+  return DEFAULT_OFFLINE_DATA;
+}
+
+function saveOfflineState(nextState) {
+  try {
+    localStorage.setItem(OFFLINE_STATE_KEY, JSON.stringify(nextState));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function loadLiteMode() {
   try {
@@ -83,7 +191,29 @@ export function CrisisProvider({ children }) {
         setMyReports(mine.incidents || []);
         setError('');
       } catch (err) {
-        setError(err.message || 'Unable to load emergency platform data.');
+        if (isOfflineFallbackError(err)) {
+          const offline = loadOfflineState();
+          setData({
+            incidents: offline.incidents || [],
+            resources: offline.resources || [],
+            resourceMetrics: offline.resourceMetrics || null,
+            resourceRequirements: offline.resourceRequirements || [],
+            shortageWarnings: offline.shortageWarnings || [],
+            globalThreat: offline.globalThreat || null,
+            reallocationHistory: offline.reallocationHistory || [],
+            responseTeams: offline.responseTeams || [],
+            volunteers: offline.volunteers || [],
+            shelters: offline.shelters || [],
+            alerts: offline.alerts || [],
+            hazardZones: offline.hazardZones || [],
+            metrics: offline.metrics || null,
+            activityLogs: offline.activityLogs || [],
+          });
+          setMyReports(offline.myReports || []);
+          setError('');
+        } else {
+          setError(err.message || 'Unable to load emergency platform data.');
+        }
       } finally {
         setLoading(false);
       }
@@ -106,60 +236,143 @@ export function CrisisProvider({ children }) {
   // Citizen Actions
   const submitIncident = useCallback(
     async (payload) => {
-      const result = await apiRequest('/api/incidents', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      await refreshData({ silent: true });
-      return result;
+      try {
+        const result = await apiRequest('/api/incidents', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await refreshData({ silent: true });
+        return result;
+      } catch (err) {
+        if (!isOfflineFallbackError(err)) throw err;
+        const newIncident = {
+          id: `INC-${Math.floor(200 + Math.random() * 799)}`,
+          category: payload.category || 'Other',
+          title: payload.title || 'Emergency SOS Report',
+          description: payload.description || '',
+          status: 'PENDING_VERIFICATION',
+          priority: payload.citizenSeverity || 'High',
+          finalPriority: payload.citizenSeverity || 'High',
+          citizenSeverity: payload.citizenSeverity || 'High',
+          injuriesCount: Number(payload.injuriesCount) || 0,
+          affectedCount: Number(payload.affectedCount) || 0,
+          trappedCount: Number(payload.trappedCount) || 0,
+          nearbyInfrastructure: payload.nearbyInfrastructure || '',
+          location: payload.location || 'Pune, India',
+          lat: Number(payload.lat) || 18.5204,
+          lng: Number(payload.lng) || 73.8567,
+          photoUrl: payload.photoUrl || null,
+          createdAt: new Date().toISOString(),
+        };
+        setData((prev) => {
+          const nextIncidents = [newIncident, ...(prev.incidents || [])];
+          const nextData = { ...prev, incidents: nextIncidents };
+          saveOfflineState({ ...nextData, myReports: [newIncident, ...myReports] });
+          return nextData;
+        });
+        setMyReports((prev) => [newIncident, ...prev]);
+        setError('');
+        return { incident: newIncident, offline: true };
+      }
     },
-    [refreshData],
+    [refreshData, myReports],
   );
 
-  const fetchSuitableShelters = useCallback(async ({ lat, lng, facility }) => {
-    const params = new URLSearchParams();
-    if (typeof lat === 'number') params.set('lat', String(lat));
-    if (typeof lng === 'number') params.set('lng', String(lng));
-    if (facility) params.set('facility', facility);
-    const res = await apiRequest(`/api/shelters/suitable?${params.toString()}`);
-    return res.shelters || [];
-  }, []);
+  const fetchSuitableShelters = useCallback(
+    async ({ lat, lng, facility }) => {
+      try {
+        const params = new URLSearchParams();
+        if (typeof lat === 'number') params.set('lat', String(lat));
+        if (typeof lng === 'number') params.set('lng', String(lng));
+        if (facility) params.set('facility', facility);
+        const res = await apiRequest(`/api/shelters/suitable?${params.toString()}`);
+        return res.shelters || [];
+      } catch (err) {
+        if (!isOfflineFallbackError(err)) throw err;
+        const list = data.shelters || [];
+        return facility
+          ? list.filter((s) => (s.facilities || []).some((f) => f.toLowerCase().includes(facility.toLowerCase())))
+          : list;
+      }
+    },
+    [data.shelters],
+  );
 
   // Admin Actions
   const adminUpdateIncident = useCallback(
     async (incidentId, updates) => {
-      const res = await apiRequest(`/api/admin/incidents/${incidentId}`, {
-        method: 'PATCH',
-        body: JSON.stringify(updates),
-      });
-      await refreshData({ silent: true });
-      return res.incident;
+      try {
+        const res = await apiRequest(`/api/admin/incidents/${incidentId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(updates),
+        });
+        await refreshData({ silent: true });
+        return res.incident;
+      } catch (err) {
+        if (!isOfflineFallbackError(err)) throw err;
+        let updated = null;
+        setData((prev) => {
+          const nextIncidents = (prev.incidents || []).map((inc) => {
+            if (inc.id !== incidentId) return inc;
+            updated = { ...inc, ...updates };
+            return updated;
+          });
+          const nextData = { ...prev, incidents: nextIncidents };
+          saveOfflineState({ ...nextData, myReports });
+          return nextData;
+        });
+        setMyReports((prev) => prev.map((inc) => (inc.id === incidentId ? { ...inc, ...updates } : inc)));
+        return updated;
+      }
     },
-    [refreshData],
+    [refreshData, myReports],
   );
 
   const adminReassessIncident = useCallback(
     async (incidentId, payload = {}) => {
-      const res = await apiRequest(`/api/admin/incidents/${incidentId}/reassess`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      await refreshData({ silent: true });
-      return res;
+      try {
+        const res = await apiRequest(`/api/admin/incidents/${incidentId}/reassess`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await refreshData({ silent: true });
+        return res;
+      } catch (err) {
+        if (!isOfflineFallbackError(err)) throw err;
+        return { ok: true, offline: true };
+      }
     },
     [refreshData],
   );
 
   const adminDispatch = useCallback(
     async (payload) => {
-      const res = await apiRequest('/api/admin/dispatch', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      await refreshData({ silent: true });
-      return res;
+      try {
+        const res = await apiRequest('/api/admin/dispatch', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await refreshData({ silent: true });
+        return res;
+      } catch (err) {
+        if (!isOfflineFallbackError(err)) throw err;
+        setData((prev) => {
+          const nextResources = (prev.resources || []).map((r) =>
+            r.id === payload.resourceId
+              ? { ...r, status: 'DISPATCHED', assignedIncidentId: payload.incidentId }
+              : r,
+          );
+          const nextIncidents = (prev.incidents || []).map((inc) =>
+            inc.id === payload.incidentId ? { ...inc, status: 'DISPATCHED' } : inc,
+          );
+          const nextData = { ...prev, resources: nextResources, incidents: nextIncidents };
+          saveOfflineState({ ...nextData, myReports });
+          return nextData;
+        });
+        return { ok: true, offline: true };
+      }
     },
-    [refreshData],
+    [refreshData, myReports],
   );
 
   const adminUpdateAssignment = useCallback(
