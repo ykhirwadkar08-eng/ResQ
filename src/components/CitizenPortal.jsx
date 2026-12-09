@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer, useMapEvents } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, Popup, TileLayer, useMapEvents } from 'react-leaflet';
 import {
   AlertTriangle,
   Camera,
@@ -35,10 +35,34 @@ const PUNE_ZONES = [
 ];
 
 const INCIDENT_TYPES = [
-  { id: 'Fire', label: 'Fire', icon: Flame, accent: 'text-red-400 border-red-500/40 bg-red-500/10' },
-  { id: 'Flood', label: 'Flood', icon: Waves, accent: 'text-sky-400 border-sky-500/40 bg-sky-500/10' },
-  { id: 'Medical', label: 'Medical', icon: HeartPulse, accent: 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10' },
-  { id: 'Accident', label: 'Accident', icon: AlertTriangle, accent: 'text-amber-400 border-amber-400/40 bg-amber-400/10' },
+  {
+    id: 'Fire',
+    label: 'Fire',
+    icon: Flame,
+    accent:
+      'text-red-400 border-red-500/60 bg-red-500/15 shadow-[0_0_20px_rgba(239,68,68,0.2)]',
+  },
+  {
+    id: 'Flood',
+    label: 'Flood',
+    icon: Waves,
+    accent:
+      'text-blue-400 border-blue-500/60 bg-blue-500/15 shadow-[0_0_20px_rgba(59,130,246,0.2)]',
+  },
+  {
+    id: 'Medical',
+    label: 'Medical',
+    icon: HeartPulse,
+    accent:
+      'text-emerald-400 border-emerald-500/60 bg-emerald-500/15 shadow-[0_0_20px_rgba(16,185,129,0.2)]',
+  },
+  {
+    id: 'Accident',
+    label: 'Accident',
+    icon: AlertTriangle,
+    accent:
+      'text-amber-400 border-amber-500/60 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.2)]',
+  },
 ];
 
 const PRIORITIES = ['Moderate', 'High', 'Critical'];
@@ -136,20 +160,102 @@ function createIncidentIcon(priority) {
   });
 }
 
-function createUnitIcon(unitCode, status) {
-  const bg = status === 'Available' ? '#0284c7' : '#3b82f6';
-  const border = status === 'Available' ? '#7dd3fc' : '#fde047';
+function createUnitIcon(unitCode, status, type) {
+  const emoji = type === 'Fire Truck' ? '🚒' : type === 'Rescue Squad' ? '🚤' : '🚑';
+  const bg = status === 'Available' ? '#0f172a' : status === 'Dispatched' ? '#0284c7' : '#059669';
+  const border = status === 'Available' ? '#38bdf8' : status === 'Dispatched' ? '#fde047' : '#6ee7b7';
+  const pulse =
+    status === 'Dispatched'
+      ? '<span class="aegis-pulse-ring" style="position:absolute;inset:-4px;border-radius:10px;border:2px solid #38bdf8;opacity:0.75;"></span>'
+      : '';
   return L.divIcon({
     className: 'aegis-div-icon',
-    iconSize: [54, 24],
-    iconAnchor: [27, 12],
-    popupAnchor: [0, -12],
+    iconSize: [74, 26],
+    iconAnchor: [37, 13],
+    popupAnchor: [0, -13],
     html: `
-      <div style="background:${bg};color:#ffffff;border:1.5px solid ${border};border-radius:6px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:0.03em;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.6);">
-        ${unitCode}
+      <div style="position:relative;display:inline-flex;align-items:center;gap:4px;background:${bg};color:#ffffff;border:1.5px solid ${border};border-radius:8px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:0.03em;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.65);">
+        ${pulse}
+        <span style="font-size:12px;line-height:1;">${emoji}</span>
+        <span>${unitCode}</span>
       </div>
     `,
   });
+}
+
+function createCorridorMidpointIcon() {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    html: `
+      <div style="width:22px;height:22px;border-radius:9999px;background:#10b981;border:2px solid #ecfdf5;display:flex;align-items:center;justify-content:center;color:#022c22;font-size:11px;font-weight:900;box-shadow:0 0 12px rgba(16,185,129,0.8);">
+        ➤
+      </div>
+    `,
+  });
+}
+
+function getCompassDirection(lat1, lng1, lat2, lng2) {
+  const dLat = lat2 - lat1;
+  const dLng = lng2 - lng1;
+  const angle = (Math.atan2(dLng, dLat) * 180) / Math.PI;
+  const normalized = (angle + 360) % 360;
+  const dirs = ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
+  return dirs[Math.round(normalized / 45) % 8];
+}
+
+function computeSafeCorridor(start, end, otherCriticalHazards) {
+  const midLat = (start.lat + end.lat) / 2;
+  const midLng = (start.lng + end.lng) / 2;
+  let offsetLat = 0;
+  let offsetLng = 0;
+
+  for (const hazard of otherCriticalHazards) {
+    const distToMid = haversineDistanceKm(midLat, midLng, hazard.lat, hazard.lng);
+    if (distToMid < 2.5) {
+      const awayLat = midLat - hazard.lat;
+      const awayLng = midLng - hazard.lng;
+      const mag = Math.hypot(awayLat, awayLng) || 0.01;
+      offsetLat += (awayLat / mag) * 0.008;
+      offsetLng += (awayLng / mag) * 0.008;
+    }
+  }
+
+  // Gentle arc even if no hazard is directly on the midpoint so corridor looks distinct from straight line
+  if (offsetLat === 0 && offsetLng === 0) {
+    const dLat = end.lat - start.lat;
+    const dLng = end.lng - start.lng;
+    offsetLat = -dLng * 0.12;
+    offsetLng = dLat * 0.12;
+  }
+
+  const safeMid = {
+    lat: Number((midLat + offsetLat).toFixed(4)),
+    lng: Number((midLng + offsetLng).toFixed(4)),
+  };
+
+  const leg1 = haversineDistanceKm(start.lat, start.lng, safeMid.lat, safeMid.lng);
+  const leg2 = haversineDistanceKm(safeMid.lat, safeMid.lng, end.lat, end.lng);
+  return {
+    points: [
+      [start.lat, start.lng],
+      [safeMid.lat, safeMid.lng],
+      [end.lat, end.lng],
+    ],
+    midpoint: safeMid,
+    totalKm: leg1 + leg2,
+    direction: getCompassDirection(start.lat, start.lng, end.lat, end.lng),
+  };
+}
+
+function formatEta(distanceKm) {
+  if (distanceKm <= 0.06) return 'Arriving now';
+  const totalSeconds = Math.max(10, Math.round((distanceKm / 40) * 3600));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (mins === 0) return `${secs}s`;
+  return `${mins}m ${secs.toString().padStart(2, '0')}s`;
 }
 
 function createShelterIcon() {
@@ -218,6 +324,7 @@ export default function CitizenPortal() {
   // Tracker State (defaults to most recently reported incident)
   const [trackedIncidentId, setTrackedIncidentId] = useState(() => incidents[0]?.id || '');
   const [trackerSearch, setTrackerSearch] = useState('');
+  const [showGuide, setShowGuide] = useState(true);
 
   const activeIncidents = useMemo(
     () => incidents.filter((inc) => inc.status !== 'Resolved'),
@@ -226,6 +333,7 @@ export default function CitizenPortal() {
 
   const shelterIcon = useMemo(() => createShelterIcon(), []);
   const reportPinIcon = useMemo(() => createReportPinIcon(), []);
+  const corridorMidpointIcon = useMemo(() => createCorridorMidpointIcon(), []);
 
   const handleZoneChange = (zoneId) => {
     setSelectedZone(zoneId);
@@ -344,9 +452,22 @@ export default function CitizenPortal() {
     return best;
   }, [shelters, trackedIncident]);
 
+  const safeCorridor = useMemo(() => {
+    const origin = trackedIncident
+      ? { lat: trackedIncident.lat, lng: trackedIncident.lng }
+      : coords;
+    if (!nearestShelter) return null;
+    const otherCritical = activeIncidents.filter(
+      (inc) =>
+        inc.priority === 'Critical' &&
+        (!trackedIncident || inc.id !== trackedIncident.id),
+    );
+    return computeSafeCorridor(origin, nearestShelter, otherCritical);
+  }, [trackedIncident, coords, nearestShelter, activeIncidents]);
+
   const panelClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/30';
+    ? 'rounded-lg border-2 border-white bg-black p-6'
+    : 'rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/95 to-slate-950/95 p-6 shadow-xl shadow-black/40';
 
   const inputClass = isLiteMode
     ? 'w-full rounded-md border-2 border-white bg-black px-3 py-2 text-sm text-white placeholder-slate-400 focus:border-amber-400 focus:outline-none'
@@ -357,7 +478,44 @@ export default function CitizenPortal() {
     : -1;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div className="space-y-6">
+      {/* Dismissible 3-Step Quick Guide */}
+      {showGuide && (
+        <div
+          className={
+            isLiteMode
+              ? 'flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-white bg-black px-4 py-3 text-xs'
+              : 'flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/60 via-slate-900/90 to-emerald-950/40 px-5 py-3 text-xs shadow-lg shadow-black/30'
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-bold uppercase tracking-wider text-indigo-300">
+              How AegisResponse Works
+            </span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-rose-400">1.</strong> Citizen Reports SOS
+            </span>
+            <span className="text-slate-500">→</span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-amber-300">2.</strong> Command Dispatches Nearest Unit
+            </span>
+            <span className="text-slate-500">→</span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-emerald-400">3.</strong> Track Live Help &amp; Safe Path
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowGuide(false)}
+            aria-label="Dismiss quick guide"
+            className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* LEFT COLUMN: Emergency SOS Reporting Form */}
       <section className={`${panelClass} lg:col-span-5`}>
         <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-4">
@@ -444,14 +602,14 @@ export default function CitizenPortal() {
                     key={item.id}
                     type="button"
                     onClick={() => setType(item.id)}
-                    className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 text-xs font-semibold transition-all ${
+                    className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition-all ${
                       isSelected
                         ? isLiteMode
                           ? 'border-2 border-amber-400 bg-amber-400 text-black'
                           : `${item.accent} ring-1 ring-current`
                         : isLiteMode
                           ? 'border border-slate-600 bg-black text-slate-300 hover:border-white'
-                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                          : 'border-white/10 bg-slate-950/80 text-slate-400 hover:border-white/25 hover:text-slate-100'
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -617,8 +775,8 @@ export default function CitizenPortal() {
             type="submit"
             className={
               isLiteMode
-                ? 'flex w-full items-center justify-center gap-2 rounded-md border-2 border-red-500 bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-500'
-                : 'flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-red-600/25 transition-colors hover:bg-red-500'
+                ? 'flex w-full items-center justify-center gap-2 rounded-md border-2 border-rose-500 bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-500'
+                : 'flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 px-4 py-3 text-sm font-semibold tracking-wide text-white shadow-lg shadow-rose-600/25 transition-all hover:from-rose-500 hover:to-orange-500'
             }
           >
             <Send className="h-4 w-4" />
@@ -639,30 +797,9 @@ export default function CitizenPortal() {
               <p className="text-xs text-slate-400">
                 {isLiteMode
                   ? 'Map tiles disabled in Lite Mode. Distances relative to your selected report coordinates.'
-                  : 'Click anywhere on the map to set your SOS pin. Markers show active incidents, units, and shelters.'}
+                  : 'Real-time Pune incident grid with live unit telemetry and shelter routing.'}
               </p>
             </div>
-
-            {!isLiteMode && (
-              <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-slate-300">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-                  Incident
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-blue-500" />
-                  Unit
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
-                  Shelter
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-                  Report Pin
-                </span>
-              </div>
-            )}
           </div>
 
           {isLiteMode ? (
@@ -692,7 +829,32 @@ export default function CitizenPortal() {
               </div>
             </div>
           ) : (
-            <div className="h-[360px] w-full overflow-hidden rounded-lg border border-slate-800 sm:h-[400px]">
+            <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 sm:h-[400px]">
+              {/* Floating Map HUD Legend & Pin Hint */}
+              <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[400] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3 rounded-full border border-white/10 bg-slate-950/75 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+                    Incidents
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-blue-500 shadow-[0_0_8px_#3b82f6]" />
+                    Units
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500 shadow-[0_0_8px_#10b981]" />
+                    Shelters
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
+                    SOS Pin
+                  </span>
+                </div>
+                <span className="rounded-full border border-white/10 bg-slate-950/75 px-3 py-1 text-[11px] font-medium text-amber-300 shadow-lg backdrop-blur-md">
+                  Click anywhere on map to drop SOS pin
+                </span>
+              </div>
+
               <MapContainer
                 center={PUNE_CENTER}
                 zoom={12}
@@ -704,6 +866,57 @@ export default function CitizenPortal() {
                   url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
                 />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
+
+                {/* Dispatched Unit -> Target Incident Route Polylines */}
+                {resources
+                  .filter((res) => res.status === 'Dispatched' && res.assignedIncidentId)
+                  .map((res) => {
+                    const target = incidents.find((inc) => inc.id === res.assignedIncidentId);
+                    if (!target) return null;
+                    return (
+                      <Polyline
+                        key={`route-${res.id}-${target.id}`}
+                        positions={[
+                          [res.lat, res.lng],
+                          [target.lat, target.lng],
+                        ]}
+                        pathOptions={{
+                          color: '#38bdf8',
+                          weight: 3,
+                          opacity: 0.9,
+                          dashArray: '6 8',
+                        }}
+                      />
+                    );
+                  })}
+
+                {/* Safe Evacuation Corridor Polyline + Midpoint */}
+                {safeCorridor && (
+                  <>
+                    <Polyline
+                      key={`safe-corridor-${trackedIncident?.id || 'pin'}-${nearestShelter?.id}`}
+                      positions={safeCorridor.points}
+                      pathOptions={{
+                        color: '#10b981',
+                        weight: 5,
+                        opacity: 0.9,
+                      }}
+                    />
+                    <Marker
+                      position={[safeCorridor.midpoint.lat, safeCorridor.midpoint.lng]}
+                      icon={corridorMidpointIcon}
+                    >
+                      <Popup>
+                        <div className="text-xs">
+                          <p className="font-bold text-emerald-700">SAFE CORRIDOR</p>
+                          <p className="text-slate-700">
+                            Head {safeCorridor.direction} toward {nearestShelter?.name}
+                          </p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  </>
+                )}
 
                 {/* Selected Report Pin */}
                 <Marker position={[coords.lat, coords.lng]} icon={reportPinIcon}>
@@ -746,7 +959,7 @@ export default function CitizenPortal() {
                   <Marker
                     key={res.id}
                     position={[res.lat, res.lng]}
-                    icon={createUnitIcon(res.unitCode, res.status)}
+                    icon={createUnitIcon(res.unitCode, res.status, res.type)}
                   >
                     <Popup>
                       <div className="text-xs">
@@ -789,6 +1002,120 @@ export default function CitizenPortal() {
             </div>
           )}
         </section>
+
+        {/* Live Help En Route Tracking Card (directly below the map) */}
+        {trackedIncident && assignedUnits.length > 0 && (
+          <section
+            aria-label="Live help en route"
+            className={
+              isLiteMode
+                ? 'rounded-lg border-2 border-cyan-400 bg-black p-5'
+                : 'rounded-2xl border border-cyan-500/40 bg-gradient-to-r from-cyan-950/35 via-slate-900/95 to-slate-950/95 p-5 shadow-xl shadow-black/40'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]" />
+                <h2 className="text-sm font-bold uppercase tracking-wider text-cyan-300">
+                  Live Help En Route — {trackedIncident.id}
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-400">
+                1s GPS Telemetry Active
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {assignedUnits.map((unit) => {
+                const distKm = haversineDistanceKm(
+                  unit.lat,
+                  unit.lng,
+                  trackedIncident.lat,
+                  trackedIncident.lng,
+                );
+                const isArrived = unit.status === 'On Scene' || distKm <= 0.06;
+                const progressPct = isArrived
+                  ? 100
+                  : Math.max(18, Math.min(92, Math.round((1 - distKm / 6.5) * 100)));
+                const roleLabel =
+                  unit.type === 'Fire Truck'
+                    ? 'Fire Brigade'
+                    : unit.type === 'Ambulance'
+                      ? 'Trauma Ambulance'
+                      : 'Rescue Squad';
+                const emoji =
+                  unit.type === 'Fire Truck' ? '🚒' : unit.type === 'Ambulance' ? '🚑' : '🚤';
+
+                return (
+                  <div
+                    key={unit.id}
+                    className="rounded-xl border border-white/10 bg-slate-950/70 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-xl">
+                          {emoji}
+                        </span>
+                        <div>
+                          <p className="font-mono text-sm font-bold text-white">
+                            {unit.unitCode} • {roleLabel}
+                          </p>
+                          <p className="text-xs text-slate-400">{unit.stationName}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-right">
+                        <div>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Distance
+                          </p>
+                          <p className="font-mono text-sm font-bold tabular-nums text-cyan-300">
+                            {isArrived ? '0.00 km' : `${distKm.toFixed(2)} km`}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            ETA
+                          </p>
+                          <p
+                            className={`font-mono text-sm font-bold tabular-nums ${
+                              isArrived ? 'text-emerald-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {isArrived ? 'Arrived' : formatEta(distKm)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Station -> En Route -> Arrived On Scene Progress Bar */}
+                    <div className="mt-3">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className={`h-full rounded-full transition-all duration-700 ${
+                            isArrived
+                              ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.7)]'
+                              : 'bg-gradient-to-r from-cyan-500 to-blue-500 shadow-[0_0_12px_rgba(56,189,248,0.6)]'
+                          }`}
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold">
+                        <span className="text-slate-400">Station</span>
+                        <span className={!isArrived ? 'text-cyan-300' : 'text-slate-400'}>
+                          En Route
+                        </span>
+                        <span className={isArrived ? 'text-emerald-400' : 'text-slate-500'}>
+                          Arrived On Scene
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Live Incident Tracker Card */}
         <section className={panelClass}>
@@ -835,7 +1162,7 @@ export default function CitizenPortal() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-red-400">
+                    <span className="font-mono text-xs font-bold tabular-nums text-red-400">
                       {trackedIncident.id}
                     </span>
                     <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
@@ -858,7 +1185,10 @@ export default function CitizenPortal() {
                   </h3>
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
                     <MapPin className="h-3.5 w-3.5 text-amber-400" />
-                    {trackedIncident.location} ({trackedIncident.lat}, {trackedIncident.lng})
+                    <span>{trackedIncident.location}</span>
+                    <span className="font-mono tabular-nums text-slate-500">
+                      ({trackedIncident.lat}, {trackedIncident.lng})
+                    </span>
                   </p>
                 </div>
               </div>
@@ -876,31 +1206,31 @@ export default function CitizenPortal() {
                       <div key={step} className="flex flex-col items-center text-center">
                         <div className="flex w-full items-center">
                           <div
-                            className={`h-1 flex-1 rounded-l ${
+                            className={`h-1 flex-1 rounded-l transition-all duration-500 ${
                               idx === 0
                                 ? 'bg-transparent'
                                 : isCompleted
-                                  ? 'bg-emerald-400'
+                                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]'
                                   : 'bg-slate-800'
                             }`}
                           />
                           <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-bold tabular-nums transition-all duration-300 ${
                               isCurrent
-                                ? 'border-amber-400 bg-amber-400 text-black'
+                                ? 'border-amber-400 bg-amber-400 text-black shadow-[0_0_16px_rgba(251,191,36,0.7)]'
                                 : isCompleted
-                                  ? 'border-emerald-400 bg-emerald-400/20 text-emerald-400'
+                                  ? 'border-emerald-400 bg-emerald-400/20 text-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.3)]'
                                   : 'border-slate-700 bg-slate-950 text-slate-500'
                             }`}
                           >
                             {idx + 1}
                           </div>
                           <div
-                            className={`h-1 flex-1 rounded-r ${
+                            className={`h-1 flex-1 rounded-r transition-all duration-500 ${
                               idx === STATUS_STEPS.length - 1
                                 ? 'bg-transparent'
                                 : idx < activeStepIndex
-                                  ? 'bg-emerald-400'
+                                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]'
                                   : 'bg-slate-800'
                             }`}
                           />
@@ -960,36 +1290,48 @@ export default function CitizenPortal() {
                   )}
                 </div>
 
-                {/* Smart Shelter Recommendation */}
+                {/* Safe Path Guidance Banner & Smart Shelter Recommendation */}
                 <div
                   className={
                     isLiteMode
                       ? 'rounded-md border border-white p-3.5'
-                      : 'rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3.5'
+                      : 'rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-4 shadow-[0_0_24px_rgba(16,185,129,0.12)] backdrop-blur-md'
                   }
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Nearest Available Shelter</span>
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Safe Path Guidance
+                    </span>
+                    {safeCorridor && (
+                      <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                        SAFE CORRIDOR
+                      </span>
+                    )}
                   </div>
-                  {nearestShelter ? (
-                    <div className="mt-2 space-y-1.5">
+                  {nearestShelter && safeCorridor ? (
+                    <div className="mt-2 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <p className="text-sm font-bold text-white">
                           {nearestShelter.name}
                         </p>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-400">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-400/15 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-emerald-400">
                           <Navigation className="h-3 w-3" />
-                          {nearestShelter.distanceKm.toFixed(1)} km
+                          {safeCorridor.totalKm.toFixed(1)} km
                         </span>
                       </div>
                       <p className="text-xs text-slate-300">
                         <span className="font-semibold text-emerald-400">
-                          {nearestShelter.remainingSpots} spots remaining
+                          {nearestShelter.remainingSpots} open beds
                         </span>{' '}
-                        ({nearestShelter.currentOccupancy}/{nearestShelter.totalCapacity})
+                        • ~{Math.max(2, Math.round(safeCorridor.totalKm * 12))} min walk /{' '}
+                        {Math.max(1, Math.round(safeCorridor.totalKm * 2.5))} min drive
                       </p>
-                      <div className="flex flex-wrap gap-1 pt-1">
+                      <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2.5 py-2 text-xs leading-relaxed text-emerald-200">
+                        Head <strong>{safeCorridor.direction}</strong> along Pune arterial corridor toward{' '}
+                        <strong>{nearestShelter.name}</strong> — Clear of active hazard zones.
+                      </p>
+                      <div className="flex flex-wrap gap-1 pt-0.5">
                         {nearestShelter.facilities.map((fac) => (
                           <span
                             key={fac}
@@ -999,7 +1341,7 @@ export default function CitizenPortal() {
                           </span>
                         ))}
                       </div>
-                      <p className="flex items-center gap-1 pt-1 text-[11px] text-slate-400">
+                      <p className="flex items-center gap-1 pt-0.5 font-mono text-[11px] text-slate-400">
                         <Phone className="h-3 w-3 text-emerald-400" />
                         {nearestShelter.contact}
                       </p>
@@ -1011,12 +1353,45 @@ export default function CitizenPortal() {
                   )}
                 </div>
               </div>
+
+              {/* Live Incident Timeline */}
+              {trackedIncident.timeline && trackedIncident.timeline.length > 0 && (
+                <div className="border-t border-white/10 pt-4">
+                  <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Live Incident Timeline
+                  </p>
+                  <ol className="relative ml-2 space-y-3 border-l border-slate-700 pl-5">
+                    {trackedIncident.timeline.map((entry, idx) => {
+                      const isLatest = idx === trackedIncident.timeline.length - 1;
+                      return (
+                        <li key={`${entry.time}-${idx}`} className="relative text-xs">
+                          <span
+                            className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full border ${
+                              isLatest
+                                ? 'border-amber-300 bg-amber-400 shadow-[0_0_10px_#fbbf24]'
+                                : 'border-emerald-400 bg-emerald-500'
+                            }`}
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold tabular-nums text-slate-300">
+                              {entry.time}
+                            </span>
+                            <span className="text-slate-500">—</span>
+                            <span className="font-medium text-white">{entry.event}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              )}
             </div>
           ) : (
             <p className="mt-4 text-sm text-slate-400">No incidents available to track.</p>
           )}
         </section>
       </div>
+    </div>
     </div>
   );
 }

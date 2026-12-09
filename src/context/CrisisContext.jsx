@@ -1,7 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { playAlertChime } from '../utils/soundAlert';
 
 const STORAGE_KEY = 'aegis_response_state_v1';
 const LITE_MODE_KEY = 'aegis_response_lite_mode_v1';
+const MUTED_KEY = 'aegis_response_muted_v1';
+
+function formatTimelineClock(date = new Date()) {
+  return date.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+function createTimelineEntry(event, actor, status) {
+  return {
+    time: formatTimelineClock(),
+    event,
+    actor,
+    status,
+  };
+}
 
 const INITIAL_INCIDENTS = [
   {
@@ -18,6 +38,12 @@ const INITIAL_INCIDENTS = [
     timestamp: '2026-12-09T10:32:00+05:30',
     imageUrl: null,
     assignedUnitIds: ['RES-04', 'RES-01'],
+    timeline: [
+      { time: '10:32 AM', event: 'SOS Reported by Citizen', actor: 'Citizen', status: 'Reported' },
+      { time: '10:33 AM', event: 'Verified by Command Center', actor: 'Command', status: 'Verified' },
+      { time: '10:34 AM', event: 'FT-01 (Fire Truck) & AMB-01 Dispatched', actor: 'Command', status: 'Dispatched' },
+      { time: '10:38 AM', event: 'FT-01 & AMB-01 Arrived On Scene', actor: 'FT-01', status: 'On Scene' },
+    ],
   },
   {
     id: 'INC-102',
@@ -33,6 +59,10 @@ const INITIAL_INCIDENTS = [
     timestamp: '2026-12-09T10:18:00+05:30',
     imageUrl: null,
     assignedUnitIds: [],
+    timeline: [
+      { time: '10:18 AM', event: 'SOS Reported by Citizen', actor: 'Citizen', status: 'Reported' },
+      { time: '10:21 AM', event: 'Verified by Command Center', actor: 'Command', status: 'Verified' },
+    ],
   },
   {
     id: 'INC-103',
@@ -48,6 +78,11 @@ const INITIAL_INCIDENTS = [
     timestamp: '2026-12-09T10:44:00+05:30',
     imageUrl: null,
     assignedUnitIds: ['RES-02'],
+    timeline: [
+      { time: '10:44 AM', event: 'SOS Reported by Citizen', actor: 'Citizen', status: 'Reported' },
+      { time: '10:45 AM', event: 'Verified by Command Center', actor: 'Command', status: 'Verified' },
+      { time: '10:46 AM', event: 'AMB-02 (Ambulance) Dispatched', actor: 'Command', status: 'Dispatched' },
+    ],
   },
   {
     id: 'INC-104',
@@ -63,6 +98,9 @@ const INITIAL_INCIDENTS = [
     timestamp: '2026-12-09T10:51:00+05:30',
     imageUrl: null,
     assignedUnitIds: [],
+    timeline: [
+      { time: '10:51 AM', event: 'SOS Reported by Citizen', actor: 'Citizen', status: 'Reported' },
+    ],
   },
   {
     id: 'INC-105',
@@ -78,6 +116,12 @@ const INITIAL_INCIDENTS = [
     timestamp: '2026-12-09T09:40:00+05:30',
     imageUrl: null,
     assignedUnitIds: [],
+    timeline: [
+      { time: '9:40 AM', event: 'SOS Reported by Citizen', actor: 'Citizen', status: 'Reported' },
+      { time: '9:42 AM', event: 'Verified by Command Center', actor: 'Command', status: 'Verified' },
+      { time: '9:44 AM', event: 'AMB-03 (Ambulance) Dispatched', actor: 'Command', status: 'Dispatched' },
+      { time: '10:05 AM', event: 'Incident Marked Resolved', actor: 'Command', status: 'Resolved' },
+    ],
   },
 ];
 
@@ -270,11 +314,48 @@ const SIMULATED_CRISIS_TEMPLATES = [
   },
 ];
 
+const INITIAL_ACTIVITY_LOGS = [
+  {
+    id: 'LOG-1',
+    timestamp: '2026-12-09T10:32:00+05:30',
+    level: 'critical',
+    message: 'CRITICAL Fire (INC-101) reported at Kothrud, Pune',
+  },
+  {
+    id: 'LOG-2',
+    timestamp: '2026-12-09T10:34:00+05:30',
+    level: 'success',
+    message: 'FT-01 & AMB-01 arrived on scene at Kothrud, Pune',
+  },
+  {
+    id: 'LOG-3',
+    timestamp: '2026-12-09T10:44:00+05:30',
+    level: 'critical',
+    message: 'CRITICAL Medical (INC-103) reported at Koregaon Park, Pune',
+  },
+  {
+    id: 'LOG-4',
+    timestamp: '2026-12-09T10:46:00+05:30',
+    level: 'dispatch',
+    message: 'AMB-02 dispatched to INC-103 — en route to Koregaon Park',
+  },
+];
+
+function createLogEntry(level, message) {
+  return {
+    id: `LOG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    level,
+    message,
+  };
+}
+
 function getInitialData() {
   return {
     incidents: INITIAL_INCIDENTS,
     resources: INITIAL_RESOURCES,
     shelters: INITIAL_SHELTERS,
+    activityLogs: INITIAL_ACTIVITY_LOGS,
   };
 }
 
@@ -293,7 +374,12 @@ function loadPersistedState() {
       Array.isArray(parsed.resources) &&
       Array.isArray(parsed.shelters)
     ) {
-      return parsed;
+      return {
+        ...parsed,
+        activityLogs: Array.isArray(parsed.activityLogs)
+          ? parsed.activityLogs
+          : INITIAL_ACTIVITY_LOGS,
+      };
     }
   } catch {
     // Fall back to seed data if storage is unavailable or corrupted
@@ -315,11 +401,41 @@ function loadLiteMode() {
   }
 }
 
+function loadMuted() {
+  try {
+    return localStorage.getItem(MUTED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 const CrisisContext = createContext(null);
 
 export function CrisisProvider({ children }) {
   const [state, setState] = useState(loadPersistedState);
   const [isLiteMode, setIsLiteModeState] = useState(loadLiteMode);
+  const [isMuted, setIsMutedState] = useState(loadMuted);
+  const [alertFlash, setAlertFlash] = useState(false);
+  const flashTimerRef = useRef(null);
+
+  const triggerAlertFlash = useCallback(() => {
+    setAlertFlash(true);
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = setTimeout(() => {
+      setAlertFlash(false);
+      flashTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
 
   const commitState = useCallback((updater) => {
     setState((prev) => {
@@ -349,6 +465,116 @@ export function CrisisProvider({ children }) {
     setIsLiteMode((prev) => !prev);
   }, [setIsLiteMode]);
 
+  const toggleMute = useCallback(() => {
+    setIsMutedState((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(MUTED_KEY, String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Live GPS Unit Movement Simulation (1.0s telemetry tick)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setState((prev) => {
+        const dispatchedUnits = prev.resources.filter(
+          (res) => res.status === 'Dispatched' && res.assignedIncidentId,
+        );
+        if (dispatchedUnits.length === 0) return prev;
+
+        let changed = false;
+        const newLogs = [];
+        const arrivalEventsByIncident = new Map();
+
+        const nextResources = prev.resources.map((res) => {
+          if (res.status !== 'Dispatched' || !res.assignedIncidentId) {
+            return res;
+          }
+          const target = prev.incidents.find(
+            (inc) => inc.id === res.assignedIncidentId,
+          );
+          if (!target) return res;
+
+          const dLat = target.lat - res.lat;
+          const dLng = target.lng - res.lng;
+          const dist = Math.hypot(dLat, dLng);
+          changed = true;
+
+          if (dist <= 0.0005) {
+            newLogs.push(
+              createLogEntry(
+                'success',
+                `${res.unitCode} arrived on scene at ${target.location}`,
+              ),
+            );
+            const existingEvents = arrivalEventsByIncident.get(target.id) || [];
+            existingEvents.push(
+              createTimelineEntry(
+                `${res.unitCode} (${res.type}) Arrived On Scene`,
+                res.unitCode,
+                'On Scene',
+              ),
+            );
+            arrivalEventsByIncident.set(target.id, existingEvents);
+
+            return {
+              ...res,
+              lat: Number(target.lat.toFixed(4)),
+              lng: Number(target.lng.toFixed(4)),
+              status: 'On Scene',
+            };
+          }
+
+          const stepFraction = Math.max(0.14, 0.00045 / dist);
+          const clampedStep = Math.min(1, stepFraction);
+
+          return {
+            ...res,
+            lat: Number((res.lat + dLat * clampedStep).toFixed(5)),
+            lng: Number((res.lng + dLng * clampedStep).toFixed(5)),
+          };
+        });
+
+        if (!changed) return prev;
+
+        const nextIncidents =
+          arrivalEventsByIncident.size > 0
+            ? prev.incidents.map((inc) => {
+                const arrivals = arrivalEventsByIncident.get(inc.id);
+                if (!arrivals) return inc;
+                return {
+                  ...inc,
+                  timeline: [...(inc.timeline || []), ...arrivals],
+                };
+              })
+            : prev.incidents;
+
+        const nextState = {
+          ...prev,
+          incidents: nextIncidents,
+          resources: nextResources,
+          activityLogs:
+            newLogs.length > 0
+              ? [...prev.activityLogs, ...newLogs].slice(-40)
+              : prev.activityLogs,
+        };
+
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+        } catch {
+          // Ignore storage write errors
+        }
+        return nextState;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, []);
+
   // Cross-tab synchronization via storage event
   useEffect(() => {
     const handleStorageChange = (event) => {
@@ -365,7 +591,12 @@ export function CrisisProvider({ children }) {
             Array.isArray(parsed.resources) &&
             Array.isArray(parsed.shelters)
           ) {
-            setState(parsed);
+            setState({
+              ...parsed,
+              activityLogs: Array.isArray(parsed.activityLogs)
+                ? parsed.activityLogs
+                : INITIAL_ACTIVITY_LOGS,
+            });
           }
         } catch {
           // Ignore malformed cross-tab payloads
@@ -390,43 +621,73 @@ export function CrisisProvider({ children }) {
         const id = createdId || `INC-${nextNum}`;
         createdId = id;
 
+        const priority = incidentInput.priority || 'High';
+        const type = incidentInput.type || 'Medical';
+        const location = incidentInput.location || 'Pune City';
+
+        const initialStatus = incidentInput.status || 'Reported';
+
         const newIncident = {
           id,
-          type: incidentInput.type || 'Medical',
+          type,
           title: incidentInput.title || 'Reported Emergency Incident',
           description: incidentInput.description || '',
-          location: incidentInput.location || 'Pune City',
+          location,
           lat: typeof incidentInput.lat === 'number' ? incidentInput.lat : 18.5204,
           lng: typeof incidentInput.lng === 'number' ? incidentInput.lng : 73.8567,
-          priority: incidentInput.priority || 'High',
-          status: incidentInput.status || 'Reported',
+          priority,
+          status: initialStatus,
           timestamp: incidentInput.timestamp || new Date().toISOString(),
           imageUrl: incidentInput.imageUrl ?? null,
           assignedUnitIds: Array.isArray(incidentInput.assignedUnitIds)
             ? incidentInput.assignedUnitIds
             : [],
+          timeline: Array.isArray(incidentInput.timeline)
+            ? incidentInput.timeline
+            : [createTimelineEntry('SOS Reported by Citizen', 'Citizen', initialStatus)],
         };
+
+        const logEntry = createLogEntry(
+          priority === 'Critical' ? 'critical' : 'info',
+          `${priority.toUpperCase()} ${type} (${id}) reported at ${location}`,
+        );
 
         return {
           ...prev,
           incidents: [newIncident, ...prev.incidents],
+          activityLogs: [...prev.activityLogs, logEntry].slice(-40),
         };
       });
+
+      if ((incidentInput.priority || 'High') === 'Critical') {
+        playAlertChime('critical', isMuted);
+        triggerAlertFlash();
+      }
       return createdId;
     },
-    [commitState],
+    [commitState, isMuted, triggerAlertFlash],
   );
 
   const updateIncidentStatus = useCallback(
     (incidentId, status) => {
       commitState((prev) => {
         const isResolved = status === 'Resolved';
+        const timelineLabel =
+          status === 'Verified'
+            ? 'Verified by Command Center'
+            : status === 'Resolved'
+              ? 'Incident Marked Resolved'
+              : `Status Updated to ${status}`;
         const nextIncidents = prev.incidents.map((inc) => {
           if (inc.id !== incidentId) return inc;
           return {
             ...inc,
             status,
             assignedUnitIds: isResolved ? [] : inc.assignedUnitIds,
+            timeline: [
+              ...(inc.timeline || []),
+              createTimelineEntry(timelineLabel, 'Command', status),
+            ],
           };
         });
 
@@ -438,10 +699,16 @@ export function CrisisProvider({ children }) {
             )
           : prev.resources;
 
+        const logEntry = createLogEntry(
+          isResolved ? 'success' : 'info',
+          `${incidentId} marked ${status}${isResolved ? ' — assigned units released' : ''}`,
+        );
+
         return {
           ...prev,
           incidents: nextIncidents,
           resources: nextResources,
+          activityLogs: [...prev.activityLogs, logEntry].slice(-40),
         };
       });
     },
@@ -453,7 +720,20 @@ export function CrisisProvider({ children }) {
       commitState((prev) => ({
         ...prev,
         incidents: prev.incidents.map((inc) =>
-          inc.id === incidentId ? { ...inc, priority } : inc,
+          inc.id === incidentId
+            ? {
+                ...inc,
+                priority,
+                timeline: [
+                  ...(inc.timeline || []),
+                  createTimelineEntry(
+                    `Priority Updated to ${priority}`,
+                    'Command',
+                    inc.status,
+                  ),
+                ],
+              }
+            : inc,
         ),
       }));
     },
@@ -478,15 +758,24 @@ export function CrisisProvider({ children }) {
         const nextIncidents = prev.incidents.map((inc) => {
           if (inc.id === incidentId) {
             const hasUnit = inc.assignedUnitIds.includes(resourceId);
+            const nextStatus =
+              inc.status === 'Reported' || inc.status === 'Verified'
+                ? 'Dispatched'
+                : inc.status;
             return {
               ...inc,
-              status:
-                inc.status === 'Reported' || inc.status === 'Verified'
-                  ? 'Dispatched'
-                  : inc.status,
+              status: nextStatus,
               assignedUnitIds: hasUnit
                 ? inc.assignedUnitIds
                 : [...inc.assignedUnitIds, resourceId],
+              timeline: [
+                ...(inc.timeline || []),
+                createTimelineEntry(
+                  `${targetResource.unitCode} (${targetResource.type}) Dispatched`,
+                  'Command',
+                  'Dispatched',
+                ),
+              ],
             };
           }
           if (previousIncidentId && inc.id === previousIncidentId) {
@@ -498,14 +787,21 @@ export function CrisisProvider({ children }) {
           return inc;
         });
 
+        const logEntry = createLogEntry(
+          'dispatch',
+          `${targetResource.unitCode} dispatched to ${incidentId} (${targetIncident.location})`,
+        );
+
         return {
           ...prev,
           incidents: nextIncidents,
           resources: nextResources,
+          activityLogs: [...prev.activityLogs, logEntry].slice(-40),
         };
       });
+      playAlertChime('dispatch', isMuted);
     },
-    [commitState],
+    [commitState, isMuted],
   );
 
   const updateResourceStatus = useCallback(
@@ -522,21 +818,42 @@ export function CrisisProvider({ children }) {
             : res,
         );
 
-        const nextIncidents = isAvailable
-          ? prev.incidents.map((inc) =>
-              inc.assignedUnitIds.includes(resourceId)
-                ? {
-                    ...inc,
-                    assignedUnitIds: inc.assignedUnitIds.filter((id) => id !== resourceId),
-                  }
-                : inc,
+        const targetUnit = prev.resources.find((r) => r.id === resourceId);
+        const nextIncidents = prev.incidents.map((inc) => {
+          const isAssigned = inc.assignedUnitIds.includes(resourceId);
+          if (!isAssigned) return inc;
+          const updatedUnits = isAvailable
+            ? inc.assignedUnitIds.filter((id) => id !== resourceId)
+            : inc.assignedUnitIds;
+          const unitLabel = targetUnit ? `${targetUnit.unitCode} (${targetUnit.type})` : resourceId;
+          const timelineEvent =
+            status === 'On Scene'
+              ? `${unitLabel} Arrived On Scene`
+              : `${unitLabel} Released to Available`;
+          return {
+            ...inc,
+            assignedUnitIds: updatedUnits,
+            timeline: [
+              ...(inc.timeline || []),
+              createTimelineEntry(timelineEvent, targetUnit?.unitCode || 'Unit', status),
+            ],
+          };
+        });
+
+        const logEntry = targetUnit
+          ? createLogEntry(
+              status === 'On Scene' ? 'success' : 'info',
+              `${targetUnit.unitCode} status updated to ${status}`,
             )
-          : prev.incidents;
+          : null;
 
         return {
           ...prev,
           incidents: nextIncidents,
           resources: nextResources,
+          activityLogs: logEntry
+            ? [...prev.activityLogs, logEntry].slice(-40)
+            : prev.activityLogs,
         };
       });
     },
@@ -592,10 +909,14 @@ export function CrisisProvider({ children }) {
     incidents: state.incidents,
     resources: state.resources,
     shelters: state.shelters,
+    activityLogs: state.activityLogs,
     activeIncidentsCount,
     isLiteMode,
+    isMuted,
+    alertFlash,
     setIsLiteMode,
     toggleLiteMode,
+    toggleMute,
     addIncident,
     updateIncidentStatus,
     updateIncidentPriority,

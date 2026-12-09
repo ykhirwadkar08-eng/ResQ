@@ -1,37 +1,49 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
-.leaflet-container {
-  background-color: #020617;
-  font-family: inherit;
+:root {
+  color-scheme: dark;
 }
 
-.aegis-div-icon {
+body {
+  background-color: #060913;
+  color: #f1f5f9;
+}
+
+.tactical-grid-bg {
+  background-color: #060913;
+  background-image:
+    radial-gradient(
+      ellipse 80% 38% at 50% 0%,
+      rgba(239, 68, 68, 0.08),
+      rgba(14, 165, 233, 0.05) 45%,
+      transparent 75%
+    ),
+    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+/* Custom sleek dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
   background: transparent;
-  border: none;
 }
 
-@keyframes aegis-pulse {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.9;
-  }
-  70% {
-    transform: scale(1.9);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.9);
-    opacity: 0;
-  }
+::-webkit-scrollbar-thumb {
+  background-color: #1e293b;
+  border-radius: 9999px;
 }
 
-.aegis-pulse-ring {
-  animation: aegis-pulse 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+::-webkit-scrollbar-thumb:hover {
+  background-color: #334155;
 }
 
 .leaflet-container {
-  background-color: #020617;
+  background-color: #060913;
   font-family: inherit;
 }
 

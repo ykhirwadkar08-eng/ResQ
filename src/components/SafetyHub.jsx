@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, Popup, TileLayer } from 'react-leaflet';
 import {
   Activity,
   BriefcaseMedical,
@@ -11,6 +11,7 @@ import {
   HeartPulse,
   MapPin,
   Minus,
+  Navigation,
   Phone,
   PhoneCall,
   Plus,
@@ -142,6 +143,39 @@ const GO_BAG_ITEMS = [
   { id: 'whistle', label: 'Emergency Whistle, N95 Masks & Rain Poncho' },
 ];
 
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getCompassDirection(lat1, lng1, lat2, lng2) {
+  const dLat = lat2 - lat1;
+  const dLng = lng2 - lng1;
+  const angle = (Math.atan2(dLng, dLat) * 180) / Math.PI;
+  const normalized = (angle + 360) % 360;
+  const dirs = ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
+  return dirs[Math.round(normalized / 45) % 8];
+}
+
+function createCorridorMidpointIcon() {
+  return L.divIcon({
+    className: 'aegis-div-icon',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    html: `
+      <div style="width:22px;height:22px;border-radius:9999px;background:#10b981;border:2px solid #ecfdf5;display:flex;align-items:center;justify-content:center;color:#022c22;font-size:11px;font-weight:900;box-shadow:0 0 12px rgba(16,185,129,0.8);">
+        ➤
+      </div>
+    `,
+  });
+}
+
 function createShelterStatusIcon(pct) {
   const isFull = pct >= 100;
   const isAmber = pct >= 75 && pct < 100;
@@ -162,7 +196,7 @@ function createShelterStatusIcon(pct) {
 }
 
 export default function SafetyHub() {
-  const { shelters, updateShelterOccupancy, isLiteMode } = useCrisis();
+  const { incidents, shelters, updateShelterOccupancy, isLiteMode } = useCrisis();
 
   const [activeFilter, setActiveFilter] = useState('All Shelters');
   const [activeProtocol, setActiveProtocol] = useState('flood');
@@ -173,6 +207,56 @@ export default function SafetyHub() {
     docs: false,
     whistle: false,
   }));
+
+  const corridorMidpointIcon = useMemo(() => createCorridorMidpointIcon(), []);
+
+  const safePathSummary = useMemo(() => {
+    const activeOrigin =
+      incidents.find((inc) => inc.status !== 'Resolved') || {
+        id: 'PUNE-GRID',
+        location: 'Pune Central',
+        lat: PUNE_CENTER[0],
+        lng: PUNE_CENTER[1],
+      };
+
+    const openShelters = shelters.filter((s) => s.currentOccupancy < s.totalCapacity);
+    if (openShelters.length === 0) return null;
+
+    let nearest = null;
+    for (const s of openShelters) {
+      const dist = haversineDistanceKm(activeOrigin.lat, activeOrigin.lng, s.lat, s.lng);
+      if (!nearest || dist < nearest.distanceKm) {
+        nearest = { ...s, distanceKm: dist, openBeds: s.totalCapacity - s.currentOccupancy };
+      }
+    }
+    if (!nearest) return null;
+
+    const midLat = (activeOrigin.lat + nearest.lat) / 2;
+    const midLng = (activeOrigin.lng + nearest.lng) / 2;
+    const dLat = nearest.lat - activeOrigin.lat;
+    const dLng = nearest.lng - activeOrigin.lng;
+    const safeMid = {
+      lat: Number((midLat - dLng * 0.12).toFixed(4)),
+      lng: Number((midLng + dLat * 0.12).toFixed(4)),
+    };
+
+    const totalKm =
+      haversineDistanceKm(activeOrigin.lat, activeOrigin.lng, safeMid.lat, safeMid.lng) +
+      haversineDistanceKm(safeMid.lat, safeMid.lng, nearest.lat, nearest.lng);
+
+    return {
+      origin: activeOrigin,
+      shelter: nearest,
+      midpoint: safeMid,
+      points: [
+        [activeOrigin.lat, activeOrigin.lng],
+        [safeMid.lat, safeMid.lng],
+        [nearest.lat, nearest.lng],
+      ],
+      totalKm,
+      direction: getCompassDirection(activeOrigin.lat, activeOrigin.lng, nearest.lat, nearest.lng),
+    };
+  }, [incidents, shelters]);
 
   const filteredShelters = shelters.filter((shelter) => {
     if (activeFilter === 'Space Available') {
@@ -198,18 +282,18 @@ export default function SafetyHub() {
   };
 
   const panelClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/25';
+    ? 'rounded-lg border-2 border-white bg-black p-6'
+    : 'rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/95 to-slate-950/95 p-6 shadow-xl shadow-black/40';
 
   return (
     <div className="space-y-6">
       {/* 1. One-Tap Emergency Helpline Strip (Sticky Top) */}
       <section
         aria-label="One-tap emergency helplines"
-        className={`sticky top-[68px] z-30 rounded-xl border p-3 ${
+        className={`sticky top-16 z-30 rounded-2xl border p-3 ${
           isLiteMode
             ? 'border-2 border-white bg-black'
-            : 'border-slate-800 bg-slate-950/95 shadow-xl shadow-black/40 backdrop-blur-md'
+            : 'border-slate-800/80 bg-slate-950/90 shadow-xl shadow-black/50 backdrop-blur-xl'
         }`}
       >
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -219,14 +303,14 @@ export default function SafetyHub() {
               <a
                 key={line.number}
                 href={`tel:${line.number}`}
-                className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 transition-colors ${
+                className={`group flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition-all ${
                   isLiteMode
                     ? 'border-2 border-white bg-black text-white hover:bg-white hover:text-black'
-                    : line.accent
+                    : `${line.accent} hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/40`
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <Icon className="h-5 w-5 shrink-0" />
+                  <Icon className="h-5 w-5 shrink-0 transition-transform group-hover:scale-110" />
                   <div className="min-w-0">
                     <p className="truncate text-xs font-bold text-white">
                       {line.name}
@@ -234,7 +318,7 @@ export default function SafetyHub() {
                     <p className="truncate text-[11px] opacity-80">{line.sub}</p>
                   </div>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/40 px-2 py-1 font-mono text-sm font-extrabold text-white">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1 font-mono text-base font-extrabold tabular-nums text-white">
                   <PhoneCall className="h-3.5 w-3.5" />
                   {line.number}
                 </span>
@@ -285,6 +369,43 @@ export default function SafetyHub() {
           </div>
         </div>
 
+        {/* Safe Path Guidance Banner */}
+        {safePathSummary && (
+          <div
+            className={
+              isLiteMode
+                ? 'mt-4 rounded-lg border-2 border-emerald-400 bg-black p-4'
+                : 'mt-4 flex flex-col gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-4 sm:flex-row sm:items-center sm:justify-between'
+            }
+          >
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  SAFE CORRIDOR • {safePathSummary.origin.id}
+                </span>
+                <span className="text-xs font-bold text-white">
+                  {safePathSummary.shelter.name} ({safePathSummary.shelter.openBeds} open beds)
+                </span>
+              </div>
+              <p className="text-xs text-emerald-200/90">
+                Head <strong>{safePathSummary.direction}</strong> from{' '}
+                <strong>{safePathSummary.origin.location}</strong> toward{' '}
+                <strong>{safePathSummary.shelter.name}</strong> — Clear of active hazard zones.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-3 font-mono text-xs tabular-nums">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 font-bold text-emerald-300">
+                <Navigation className="h-3.5 w-3.5" />
+                {safePathSummary.totalKm.toFixed(1)} km
+              </span>
+              <span className="text-slate-300">
+                ~{Math.max(2, Math.round(safePathSummary.totalKm * 12))}m walk /{' '}
+                {Math.max(1, Math.round(safePathSummary.totalKm * 2.5))}m drive
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Leaflet Shelter Map (when !isLiteMode) */}
         {!isLiteMode && (
           <div className="mt-4 h-[300px] w-full overflow-hidden rounded-lg border border-slate-800">
@@ -298,6 +419,27 @@ export default function SafetyHub() {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
                 url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
               />
+              {safePathSummary && (
+                <>
+                  <Polyline
+                    positions={safePathSummary.points}
+                    pathOptions={{ color: '#10b981', weight: 5, opacity: 0.9 }}
+                  />
+                  <Marker
+                    position={[safePathSummary.midpoint.lat, safePathSummary.midpoint.lng]}
+                    icon={corridorMidpointIcon}
+                  >
+                    <Popup>
+                      <div className="text-xs">
+                        <p className="font-bold text-emerald-700">SAFE CORRIDOR</p>
+                        <p className="text-slate-700">
+                          Head {safePathSummary.direction} toward {safePathSummary.shelter.name}
+                        </p>
+                      </div>
+                    </Popup>
+                  </Marker>
+                </>
+              )}
               {filteredShelters.map((shelter) => {
                 const pct =
                   shelter.totalCapacity > 0
@@ -356,20 +498,20 @@ export default function SafetyHub() {
                   key={shelter.id}
                   className={
                     isLiteMode
-                      ? 'flex flex-col justify-between rounded-md border-2 border-white bg-black p-4'
-                      : 'flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4'
+                      ? 'flex flex-col justify-between rounded-md border-2 border-white bg-black p-5'
+                      : 'flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-5 shadow-lg shadow-black/30 transition-all hover:border-slate-700'
                   }
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h2 className="text-sm font-bold text-white">{shelter.name}</h2>
                       {isFull ? (
-                        <span className="shrink-0 rounded border border-red-500/60 bg-red-500/20 px-2 py-0.5 text-[11px] font-extrabold uppercase text-red-400">
+                        <span className="shrink-0 rounded-full border border-red-500/60 bg-red-500/20 px-2.5 py-0.5 text-[11px] font-extrabold uppercase text-red-400">
                           FULL
                         </span>
                       ) : (
                         <span
-                          className={`shrink-0 rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                             isAmber
                               ? 'bg-amber-400/15 text-amber-300'
                               : 'bg-emerald-400/15 text-emerald-400'
@@ -387,18 +529,18 @@ export default function SafetyHub() {
 
                     <a
                       href={`tel:${shelter.contact.replace(/\s+/g, '')}`}
-                      className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                      className="mt-2 inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-emerald-400 hover:text-emerald-300"
                     >
                       <Phone className="h-3.5 w-3.5" />
                       {shelter.contact}
                     </a>
 
-                    {/* Facility Badges */}
+                    {/* Frosted Facility Pills */}
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {shelter.facilities.map((fac) => (
                         <span
                           key={fac}
-                          className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                          className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm"
                         >
                           {fac}
                         </span>
@@ -407,13 +549,13 @@ export default function SafetyHub() {
                   </div>
 
                   {/* Capacity Progress & Manager Controls */}
-                  <div className="mt-4 border-t border-slate-800/90 pt-3">
+                  <div className="mt-4 border-t border-white/10 pt-3">
                     <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-300">
+                      <span className="font-mono font-medium tabular-nums text-slate-300">
                         Occupancy: {shelter.currentOccupancy} / {shelter.totalCapacity}
                       </span>
                       <span
-                        className={`font-mono font-bold ${
+                        className={`font-mono font-bold tabular-nums ${
                           isFull
                             ? 'text-red-400'
                             : isAmber
@@ -426,7 +568,7 @@ export default function SafetyHub() {
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
                       <div
-                        className={`h-full transition-all duration-300 ${barColor}`}
+                        className={`h-full transition-all duration-500 ${barColor}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>

@@ -155,8 +155,8 @@ export default function CrisisAnalytics() {
   }, [shelters]);
 
   const cardClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/25';
+    ? 'rounded-lg border-2 border-white bg-black p-6'
+    : 'rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/95 to-slate-950/95 p-6 shadow-xl shadow-black/40';
 
   return (
     <div className="space-y-6">
@@ -193,7 +193,7 @@ export default function CrisisAnalytics() {
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400">
+          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium tabular-nums text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
             Shelters: {shelterSummary.openBeds} beds open ({shelterSummary.utilizationPct}% full)
           </span>
@@ -245,7 +245,7 @@ export default function CrisisAnalytics() {
                       <Icon className={`h-3.5 w-3.5 ${cat.textClass}`} />
                       {cat.label}
                     </span>
-                    <span className="font-mono text-slate-300">
+                    <span className="font-mono tabular-nums text-slate-300">
                       {cat.count} <span className="text-slate-500">({cat.pct}%)</span>
                     </span>
                   </div>

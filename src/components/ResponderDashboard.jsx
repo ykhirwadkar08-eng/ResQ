@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -59,17 +59,35 @@ function formatRelativeTime(isoString) {
   return `${diffDays}d ago`;
 }
 
+function formatLogClock(isoString) {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '--:--:--';
+  return date.toLocaleTimeString('en-IN', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
 export default function ResponderDashboard() {
   const {
     incidents,
     resources,
     shelters,
+    activityLogs,
     isLiteMode,
     updateIncidentStatus,
     updateIncidentPriority,
     assignResourceToIncident,
     updateResourceStatus,
   } = useCrisis();
+
+  const logEndRef = useRef(null);
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activityLogs.length]);
 
   const [triageFilter, setTriageFilter] = useState('All Active');
   const [unitFilter, setUnitFilter] = useState('All Units');
@@ -78,6 +96,7 @@ export default function ResponderDashboard() {
     return firstActive?.id || incidents[0]?.id || '';
   });
   const [enlargedPhoto, setEnlargedPhoto] = useState(null);
+  const [showGuide, setShowGuide] = useState(true);
 
   // KPI metrics
   const activeIncidents = useMemo(
@@ -195,72 +214,137 @@ export default function ResponderDashboard() {
     return { sortedUnits: enriched, nearestMatchUnitId: bestId };
   }, [resources, unitFilter, selectedIncident]);
 
-  const cardClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-4'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-lg shadow-black/25';
+  const kpiBaseClass = isLiteMode
+    ? 'rounded-lg border-2 border-white bg-black p-6'
+    : 'rounded-2xl border border-slate-800/80 border-t-2 p-6 shadow-xl shadow-black/40';
 
   const panelClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/30';
+    ? 'rounded-lg border-2 border-white bg-black p-6'
+    : 'rounded-2xl border border-slate-800/80 bg-gradient-to-b from-slate-900/95 to-slate-950/95 p-6 shadow-xl shadow-black/40';
 
   return (
     <div className="space-y-6">
+      {/* Dismissible 3-Step Quick Guide */}
+      {showGuide && (
+        <div
+          className={
+            isLiteMode
+              ? 'flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-white bg-black px-4 py-3 text-xs'
+              : 'flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/60 via-slate-900/90 to-emerald-950/40 px-5 py-3 text-xs shadow-lg shadow-black/30'
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+            <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-bold uppercase tracking-wider text-indigo-300">
+              How AegisResponse Works
+            </span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-rose-400">1.</strong> Citizen Reports SOS
+            </span>
+            <span className="text-slate-500">→</span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-amber-300">2.</strong> Command Dispatches Nearest Unit
+            </span>
+            <span className="text-slate-500">→</span>
+            <span className="font-medium text-slate-200">
+              <strong className="text-emerald-400">3.</strong> Track Live Help &amp; Safe Path
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowGuide(false)}
+            aria-label="Dismiss quick guide"
+            className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* 1. Top Command KPI Strip (4 Cards) */}
-      <section aria-label="Command KPI strip" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className={cardClass}>
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+      <section aria-label="Command KPI strip" className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          className={`${kpiBaseClass} ${
+            !isLiteMode
+              ? 'border-t-amber-500 bg-gradient-to-b from-amber-500/15 via-slate-900 to-slate-950'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <span>Active Incidents</span>
             <Siren className="h-4 w-4 text-amber-400" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-3xl font-bold text-white">{activeIncidents.length}</span>
-            <span className="text-xs text-slate-400">
+          <div className="mt-3 flex items-baseline justify-between">
+            <span className="font-mono text-3xl font-bold tabular-nums text-white">
+              {activeIncidents.length}
+            </span>
+            <span className="font-mono text-xs tabular-nums text-amber-300/80">
               {incidents.length - activeIncidents.length} Resolved
             </span>
           </div>
         </div>
 
         <div
-          className={`${cardClass} ${
-            criticalActiveCount > 0
-              ? isLiteMode
-                ? 'border-red-500'
-                : 'border-red-500/80 ring-1 ring-red-500/40 animate-pulse'
-              : ''
+          className={`${kpiBaseClass} ${
+            !isLiteMode
+              ? `border-t-rose-500 bg-gradient-to-b from-rose-500/20 via-slate-900 to-slate-950 ${
+                  criticalActiveCount > 0 ? 'ring-1 ring-rose-500/40 animate-pulse' : ''
+                }`
+              : criticalActiveCount > 0
+                ? 'border-rose-500'
+                : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <span>Critical Alerts</span>
-            <AlertTriangle className="h-4 w-4 text-red-500" />
+            <AlertTriangle className="h-4 w-4 text-rose-500" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-3xl font-bold text-red-400">{criticalActiveCount}</span>
-            <span className="text-xs font-medium text-red-400">
+          <div className="mt-3 flex items-baseline justify-between">
+            <span className="font-mono text-3xl font-bold tabular-nums text-rose-400">
+              {criticalActiveCount}
+            </span>
+            <span className="text-xs font-medium text-rose-400">
               {criticalActiveCount > 0 ? 'Immediate Action' : 'All Clear'}
             </span>
           </div>
         </div>
 
-        <div className={cardClass}>
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <div
+          className={`${kpiBaseClass} ${
+            !isLiteMode
+              ? 'border-t-cyan-400 bg-gradient-to-b from-cyan-500/15 via-slate-900 to-slate-950'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <span>Fleet Readiness</span>
-            <Truck className="h-4 w-4 text-sky-400" />
+            <Truck className="h-4 w-4 text-cyan-400" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-xl font-bold text-white sm:text-2xl">
-              {availableUnitsCount} / {resources.length} Units Available
+          <div className="mt-3 flex items-baseline justify-between">
+            <span className="font-mono text-2xl font-bold tabular-nums text-white">
+              {availableUnitsCount} / {resources.length} Units
             </span>
+            <span className="text-xs font-medium text-cyan-400">Available</span>
           </div>
         </div>
 
-        <div className={cardClass}>
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
-            <span>Total Shelter Beds Open</span>
+        <div
+          className={`${kpiBaseClass} ${
+            !isLiteMode
+              ? 'border-t-emerald-400 bg-gradient-to-b from-emerald-500/15 via-slate-900 to-slate-950'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span>Open Shelter Beds</span>
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-3xl font-bold text-emerald-400">{totalOpenBeds}</span>
-            <span className="text-xs text-slate-400">{shelters.length} Relief Hubs</span>
+          <div className="mt-3 flex items-baseline justify-between">
+            <span className="font-mono text-3xl font-bold tabular-nums text-emerald-400">
+              {totalOpenBeds}
+            </span>
+            <span className="font-mono text-xs tabular-nums text-emerald-300/80">
+              {shelters.length} Relief Hubs
+            </span>
           </div>
         </div>
       </section>
@@ -319,6 +403,13 @@ export default function ResponderDashboard() {
                   inc.assignedUnitIds.includes(res.id),
                 );
 
+                const priorityLeftBorder =
+                  inc.priority === 'Critical'
+                    ? 'border-l-4 border-l-red-500'
+                    : inc.priority === 'High'
+                      ? 'border-l-4 border-l-amber-400'
+                      : 'border-l-4 border-l-sky-400';
+
                 return (
                   <div
                     key={inc.id}
@@ -331,32 +422,32 @@ export default function ResponderDashboard() {
                         setSelectedIncidentId(inc.id);
                       }
                     }}
-                    className={`cursor-pointer rounded-xl border p-4 transition-all ${
+                    className={`cursor-pointer rounded-xl border p-4 transition-all ${priorityLeftBorder} ${
                       isSelected
                         ? isLiteMode
                           ? 'border-2 border-amber-400 bg-black ring-2 ring-amber-400'
-                          : 'border-amber-400/80 bg-slate-950/90 ring-2 ring-amber-400/60'
+                          : 'border-amber-400/70 bg-slate-950/90 ring-2 ring-amber-400/50 shadow-lg shadow-black/40'
                         : isLiteMode
                           ? 'border border-white bg-black hover:border-amber-400'
-                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                          : 'border-white/10 bg-slate-950/60 hover:border-white/20 hover:bg-slate-950/80'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-white">
+                          <span className="font-mono text-xs font-bold tabular-nums text-white">
                             {inc.id}
                           </span>
                           <span
-                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${typeMeta.badge}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${typeMeta.badge}`}
                           >
                             <TypeIcon className="h-3 w-3" />
                             {inc.type}
                           </span>
-                          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
                             {inc.status}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-slate-400">
                             <Clock className="h-3 w-3" />
                             {formatRelativeTime(inc.timestamp)}
                           </span>
@@ -541,27 +632,27 @@ export default function ResponderDashboard() {
               return (
                 <div
                   key={unit.id}
-                  className={`rounded-lg border p-3.5 transition-all ${
+                  className={`rounded-xl border p-3.5 transition-all ${
                     isNearestMatch
                       ? isLiteMode
                         ? 'border-2 border-emerald-400 bg-black'
-                        : 'border-emerald-400/70 bg-emerald-950/20 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
+                        : 'border-emerald-500/60 ring-1 ring-emerald-500/50 bg-emerald-950/20 shadow-[0_0_22px_rgba(16,185,129,0.2)]'
                       : isLiteMode
                         ? 'border border-white bg-black'
-                        : 'border-slate-800 bg-slate-950/60'
+                        : 'border-white/10 bg-slate-950/60 hover:border-white/20'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-white">
+                        <span className="font-mono text-xs font-bold tabular-nums text-white">
                           {unit.unitCode}
                         </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300">
+                        <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                           {unit.type}
                         </span>
                         {isNearestMatch && unit.distanceKm !== null && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-400/20 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/60 bg-emerald-400/20 px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-emerald-300">
                             <Sparkles className="h-3 w-3" />
                             ★ Nearest Match ({unit.distanceKm.toFixed(1)} km)
                           </span>
@@ -572,7 +663,7 @@ export default function ResponderDashboard() {
 
                     <div className="flex flex-col items-end gap-1">
                       <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           unit.status === 'Available'
                             ? 'bg-emerald-400/15 text-emerald-400'
                             : unit.status === 'Dispatched'
@@ -583,7 +674,7 @@ export default function ResponderDashboard() {
                         {unit.status}
                       </span>
                       {unit.distanceKm !== null && !isNearestMatch && (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-slate-400">
                           <Navigation className="h-3 w-3" />
                           {unit.distanceKm.toFixed(1)} km
                         </span>
@@ -592,8 +683,8 @@ export default function ResponderDashboard() {
                   </div>
 
                   {/* Unit Action Row */}
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-                    <span className="text-[11px] text-slate-400">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                    <span className="font-mono text-[11px] text-slate-400">
                       {unit.assignedIncidentId
                         ? `Assigned to ${unit.assignedIncidentId}`
                         : 'Standing by at base'}
@@ -605,7 +696,7 @@ export default function ResponderDashboard() {
                         onClick={() =>
                           assignResourceToIncident(unit.id, selectedIncident.id)
                         }
-                        className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-red-500"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-orange-600 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-white shadow-lg shadow-rose-600/25 transition-all hover:from-rose-500 hover:to-orange-500"
                       >
                         Dispatch to {selectedIncident.id}
                       </button>
@@ -636,6 +727,104 @@ export default function ResponderDashboard() {
             })}
           </div>
         </section>
+      </div>
+
+      {/* Bottom Row: Selected Incident Live Timeline + Live Command Radio Log */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Selected Incident Detail & Live Timeline */}
+        <section aria-label="Selected incident timeline" className={`${panelClass} lg:col-span-5`}>
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-400" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+                {selectedIncident ? `${selectedIncident.id} Live Timeline` : 'Incident Timeline'}
+              </h2>
+            </div>
+            {selectedIncident && (
+              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                {selectedIncident.status}
+              </span>
+            )}
+          </div>
+
+          {selectedIncident ? (
+            <div className="mt-3">
+              <p className="text-xs font-semibold text-white">{selectedIncident.title}</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">{selectedIncident.location}</p>
+              <ol className="relative ml-2 mt-4 max-h-40 space-y-3 overflow-y-auto border-l border-slate-700 pl-5 pr-1">
+                {(selectedIncident.timeline || []).map((entry, idx) => {
+                  const isLatest = idx === (selectedIncident.timeline || []).length - 1;
+                  return (
+                    <li key={`${entry.time}-${idx}`} className="relative text-xs">
+                      <span
+                        className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full border ${
+                          isLatest
+                            ? 'border-amber-300 bg-amber-400 shadow-[0_0_10px_#fbbf24]'
+                            : 'border-emerald-400 bg-emerald-500'
+                        }`}
+                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold tabular-nums text-slate-300">
+                          {entry.time}
+                        </span>
+                        <span className="text-slate-500">—</span>
+                        <span className="font-medium text-white">{entry.event}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ) : (
+            <p className="mt-4 text-xs text-slate-400">
+              Select an incident from the triage queue to inspect its live timeline.
+            </p>
+          )}
+        </section>
+
+        {/* Live Command Radio Log */}
+        <section aria-label="Live command radio log" className={`${panelClass} lg:col-span-7`}>
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Radio className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+              Live Command Radio Log
+            </h2>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">
+            CH-01 PUNE DISPATCH · {activityLogs.length} EVENTS
+          </span>
+        </div>
+
+        <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto pr-1 font-mono text-xs">
+          {activityLogs.map((entry) => {
+            const levelStyle =
+              entry.level === 'critical'
+                ? 'text-red-400'
+                : entry.level === 'dispatch'
+                  ? 'text-sky-400'
+                  : entry.level === 'success'
+                    ? 'text-emerald-400'
+                    : 'text-amber-300';
+            return (
+              <div
+                key={entry.id}
+                className={
+                  isLiteMode
+                    ? 'flex items-start gap-2 rounded border border-slate-700 px-2.5 py-1.5'
+                    : 'flex items-start gap-2 rounded bg-slate-950/70 px-2.5 py-1.5'
+                }
+              >
+                <span className="shrink-0 text-slate-500">
+                  [{formatLogClock(entry.timestamp)}]
+                </span>
+                <span className={levelStyle}>{entry.message}</span>
+              </div>
+            );
+          })}
+          <div ref={logEndRef} />
+        </div>
+      </section>
       </div>
 
       {/* Photo Lightbox Modal */}

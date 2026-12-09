@@ -1,111 +1,103 @@
 import { useState } from 'react';
 import {
-  Activity,
+  BarChart3,
   Building2,
   Eye,
   Radio,
   RotateCcw,
   ShieldAlert,
-  ShieldCheck,
-  Siren,
-  Truck,
   Users,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import CitizenPortal from './components/CitizenPortal';
+import CrisisAnalytics from './components/CrisisAnalytics';
 import ResponderDashboard from './components/ResponderDashboard';
+import SafetyHub from './components/SafetyHub';
 import { CrisisProvider, useCrisis } from './context/CrisisContext';
 
 const TABS = [
   { id: 'citizen', label: 'Citizen Portal', icon: Users },
   { id: 'responder', label: 'Responder Command', icon: Radio },
   { id: 'shelters', label: 'Shelters & Safety', icon: Building2 },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
 ];
 
 function CommandCenterShell() {
   const [activeTab, setActiveTab] = useState('responder');
   const {
-    incidents,
-    resources,
-    shelters,
     activeIncidentsCount,
     isLiteMode,
+    isMuted,
+    alertFlash,
     toggleLiteMode,
+    toggleMute,
     simulateNewCrisis,
     resetDemoData,
   } = useCrisis();
 
-  const criticalCount = incidents.filter(
-    (inc) => inc.priority === 'Critical' && inc.status !== 'Resolved',
-  ).length;
-  const availableUnits = resources.filter((res) => res.status === 'Available').length;
-  const deployedUnits = resources.length - availableUnits;
-  const totalShelterCapacity = shelters.reduce((sum, s) => sum + s.totalCapacity, 0);
-  const totalShelterOccupancy = shelters.reduce((sum, s) => sum + s.currentOccupancy, 0);
-  const availableBeds = totalShelterCapacity - totalShelterOccupancy;
-
   const rootClass = isLiteMode
     ? 'min-h-screen bg-black text-white antialiased selection:bg-amber-400 selection:text-black'
-    : 'min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-red-500/30 selection:text-red-100';
+    : 'tactical-grid-bg min-h-screen text-slate-100 antialiased selection:bg-rose-500/30 selection:text-rose-100';
 
   const navClass = isLiteMode
     ? 'sticky top-0 z-50 border-b-2 border-white bg-black'
-    : 'sticky top-0 z-50 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md';
-
-  const cardClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/25';
+    : 'sticky top-0 z-50 border-b border-white/10 bg-slate-950/80 backdrop-blur-xl shadow-lg shadow-black/40';
 
   return (
     <div className={rootClass}>
-      {/* Sticky Top Command Navigation */}
+      {/* 1.5s Red Edge-Glow Alert Flash on New Critical Incident */}
+      {alertFlash && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 animate-pulse ring-4 ring-inset ring-rose-500 shadow-[inset_0_0_65px_rgba(244,63,94,0.48)]"
+        />
+      )}
+
+      {/* Single-Line Sticky Command Header */}
       <header className={navClass}>
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand Logo & System Status */}
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-6">
+          {/* Left: Gradient Shield + Title + LIVE • PUNE */}
+          <div className="flex shrink-0 items-center gap-3">
             <div
               className={
                 isLiteMode
-                  ? 'flex h-9 w-9 items-center justify-center rounded-md border-2 border-white bg-black text-red-500'
-                  : 'flex h-9 w-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-500/15 text-red-500'
+                  ? 'flex h-9 w-9 items-center justify-center rounded-lg border-2 border-white bg-black text-rose-500'
+                  : 'flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 text-white shadow-lg shadow-rose-500/30'
               }
             >
               <ShieldAlert className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white sm:text-lg">
-                  AegisResponse
+            <div className="flex items-center gap-2.5 whitespace-nowrap">
+              <span className="text-base font-bold tracking-tight text-white sm:text-lg">
+                AegisResponse
+              </span>
+              <span
+                className={
+                  isLiteMode
+                    ? 'inline-flex items-center gap-1.5 rounded border border-emerald-400 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-400'
+                    : 'inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-400'
+                }
+              >
+                <span className="relative flex h-1.5 w-1.5">
+                  {!isLiteMode && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  )}
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 </span>
-                <span
-                  className={
-                    isLiteMode
-                      ? 'inline-flex items-center gap-1.5 rounded border border-emerald-400 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400'
-                      : 'inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400'
-                  }
-                >
-                  <span className="relative flex h-2 w-2">
-                    {!isLiteMode && (
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    )}
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                  </span>
-                  Live
-                </span>
-              </div>
-              <p className="hidden text-xs text-slate-400 sm:block">
-                Pune Emergency Operations &amp; Public Safety Grid
-              </p>
+                LIVE • PUNE
+              </span>
             </div>
           </div>
 
-          {/* Role Switcher Tabs */}
+          {/* Center: Sleek Dark Pill Bar */}
           <nav
             aria-label="Role switcher"
             className={
               isLiteMode
-                ? 'order-3 flex w-full items-center gap-1.5 border-t border-white/30 pt-2 lg:order-2 lg:w-auto lg:border-t-0 lg:pt-0'
-                : 'order-3 flex w-full items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 lg:order-2 lg:w-auto'
+                ? 'flex items-center gap-1 overflow-x-auto'
+                : 'flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/90 p-1 shadow-inner shadow-black/40'
             }
           >
             {TABS.map((tab) => {
@@ -116,23 +108,23 @@ function CommandCenterShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm lg:flex-initial ${
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                     isActive
                       ? isLiteMode
                         ? 'border-2 border-white bg-white text-black'
-                        : 'bg-slate-800 text-white shadow-sm'
+                        : 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-lg shadow-indigo-500/25'
                       : isLiteMode
                         ? 'border border-slate-600 text-slate-200 hover:border-white'
-                        : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
+                        : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
                   {tab.id === 'responder' && (
                     <span
-                      className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                      className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums leading-none ${
                         activeIncidentsCount > 0
-                          ? 'bg-red-500 text-white'
+                          ? 'bg-rose-500 text-white'
                           : 'bg-slate-700 text-slate-300'
                       }`}
                     >
@@ -144,24 +136,39 @@ function CommandCenterShell() {
             })}
           </nav>
 
-          {/* Utility Controls: Lite Mode & Demo Actions */}
-          <div className="order-2 flex items-center gap-2 lg:order-3">
+          {/* Right: Compact Icon-Pill Controls */}
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-pressed={!isMuted}
+              title={isMuted ? 'Unmute emergency audio alerts' : 'Mute emergency audio alerts'}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                isMuted
+                  ? 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                  : isLiteMode
+                    ? 'border-emerald-400 bg-black text-emerald-400'
+                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:border-emerald-400'
+              }`}
+            >
+              {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              <span className="hidden xl:inline">{isMuted ? 'Muted' : 'Sound'}</span>
+            </button>
+
             <button
               type="button"
               onClick={toggleLiteMode}
               aria-pressed={isLiteMode}
               title="Toggle high-contrast minimal Lite Mode"
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                 isLiteMode
                   ? 'border-amber-400 bg-amber-400 text-black'
-                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
+                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:text-white'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
-              <span>Lite Mode</span>
+              <span className="hidden xl:inline">Lite</span>
             </button>
-
-            <div className="hidden h-5 w-px bg-slate-800 sm:block" />
 
             <button
               type="button"
@@ -169,12 +176,12 @@ function CommandCenterShell() {
               title="Spawn a simulated critical incident in Pune"
               className={
                 isLiteMode
-                  ? 'inline-flex items-center gap-1.5 rounded-md border border-red-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500 hover:text-white'
-                  : 'inline-flex items-center gap-1.5 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-400 transition-colors hover:border-red-500/60 hover:bg-red-500/20'
+                  ? 'inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500 hover:text-white'
+                  : 'inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-400 transition-colors hover:border-rose-500/60 hover:bg-rose-500/20'
               }
             >
               <Zap className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Simulate Crisis</span>
+              <span className="hidden xl:inline">Simulate</span>
             </button>
 
             <button
@@ -183,129 +190,23 @@ function CommandCenterShell() {
               title="Reset all Pune demo incidents, units, and shelters"
               className={
                 isLiteMode
-                  ? 'inline-flex items-center gap-1.5 rounded-md border border-slate-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-white'
-                  : 'inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200'
+                  ? 'inline-flex items-center gap-1 rounded-lg border border-slate-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-white'
+                  : 'inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200'
               }
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Reset Data</span>
+              <span className="hidden xl:inline">Reset</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {/* Global Telemetry Strip */}
-        <section aria-label="Live telemetry summary" className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Active Incidents</span>
-              <Siren className="h-4 w-4 text-red-500" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{activeIncidentsCount}</span>
-              <span className="text-xs text-red-400">{criticalCount} Critical</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Total Logged</span>
-              <Activity className="h-4 w-4 text-amber-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{incidents.length}</span>
-              <span className="text-xs text-slate-400">Pune Metro</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Response Units</span>
-              <Truck className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">
-                {availableUnits}/{resources.length}
-              </span>
-              <span className="text-xs text-amber-400">{deployedUnits} Deployed</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Shelter Capacity</span>
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{availableBeds}</span>
-              <span className="text-xs text-emerald-400">
-                Open Beds ({shelters.length} Hubs)
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Tab Views */}
+      <main className="mx-auto max-w-[1440px] px-6 py-6">
         {activeTab === 'citizen' && <CitizenPortal />}
-
         {activeTab === 'responder' && <ResponderDashboard />}
-
-        {activeTab === 'shelters' && (
-          <section className={cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
-              <div>
-                <h1 className="text-lg font-bold text-white">Shelters &amp; Safety</h1>
-                <p className="text-sm text-slate-400">
-                  Verified relief hubs across Pune with live bed availability and medical support.
-                </p>
-              </div>
-              <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-xs font-semibold text-emerald-400">
-                {availableBeds} / {totalShelterCapacity} Beds Available
-              </span>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {shelters.map((shelter) => {
-                const free = shelter.totalCapacity - shelter.currentOccupancy;
-                const pct = Math.round((shelter.currentOccupancy / shelter.totalCapacity) * 100);
-                return (
-                  <div
-                    key={shelter.id}
-                    className={
-                      isLiteMode
-                        ? 'rounded-md border border-white p-3.5'
-                        : 'rounded-lg border border-slate-800 bg-slate-950/60 p-3.5'
-                    }
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-white">{shelter.name}</h2>
-                      <span className="shrink-0 font-mono text-xs text-emerald-400">
-                        {free} free
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-400">{shelter.address}</p>
-                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className={`h-full ${
-                          pct > 85 ? 'bg-red-500' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-400'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>
-                        {shelter.currentOccupancy} / {shelter.totalCapacity} occupied
-                      </span>
-                      <span>{shelter.contact}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+        {activeTab === 'shelters' && <SafetyHub />}
+        {activeTab === 'analytics' && <CrisisAnalytics />}
       </main>
     </div>
   );
