@@ -1,18 +1,23 @@
 import { useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Polyline, Popup, useMapEvents } from 'react-leaflet';
+import { Circle, MapContainer, Marker, Polyline, Popup, Tooltip, useMapEvents } from 'react-leaflet';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Copy,
   Flame,
   HeartPulse,
   MapPin,
+  MessageSquare,
+  Mic,
+  MicOff,
   Navigation,
   Phone,
   Radio,
   Search,
   Send,
+  Share2,
   ShieldCheck,
   Siren,
   Truck,
@@ -106,6 +111,60 @@ const PRESET_CHIPS = [
 ];
 
 const STATUS_STEPS = ['Reported', 'Verified', 'Dispatched', 'Resolved'];
+
+const TRANSLATIONS = {
+  en: {
+    sosHeading: 'Emergency SOS Report',
+    sosSubheading: 'Direct dispatch to Pune Command & nearby units',
+    incidentTypeLabel: 'Incident Type',
+    situationDetails: 'Situation Details',
+    speakSos: '🎙️ Speak SOS',
+    listening: 'Listening...',
+    broadcastSos: 'Broadcast Emergency SOS',
+    liveMapHeading: 'Live Pune Crisis Map',
+    safePathHeading: 'Safe Path Guidance',
+    types: {
+      Fire: 'Fire',
+      Flood: 'Flood',
+      Medical: 'Medical',
+      Accident: 'Accident',
+    },
+  },
+  mr: {
+    sosHeading: 'आपत्कालीन SOS अहवाल',
+    sosSubheading: 'पुणे कमांड आणि जवळच्या पथकांना थेट संदेश',
+    incidentTypeLabel: 'घटनेचा प्रकार',
+    situationDetails: 'घटनेचा तपशील',
+    speakSos: '🎙️ बोला SOS',
+    listening: 'ऐकत आहे...',
+    broadcastSos: 'आपत्कालीन SOS पाठवा',
+    liveMapHeading: 'पुणे लाइव्ह संकट नकाशा',
+    safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
+    types: {
+      Fire: 'आग',
+      Flood: 'पूर',
+      Medical: 'वैद्यकीय',
+      Accident: 'अपघात',
+    },
+  },
+  hi: {
+    sosHeading: 'आपातकालीन SOS रिपोर्ट',
+    sosSubheading: 'पुणे कमांड और नजदीकी टीमों को सीधा डिस्पैच',
+    incidentTypeLabel: 'घटना का प्रकार',
+    situationDetails: 'स्थिति का विवरण',
+    speakSos: '🎙️ बोलें SOS',
+    listening: 'सुन रहे हैं...',
+    broadcastSos: 'आपातकालीन SOS भेजें',
+    liveMapHeading: 'पुणे लाइव संकट मानचित्र',
+    safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
+    types: {
+      Fire: 'आग',
+      Flood: 'बाढ़ (पूर)',
+      Medical: 'चिकित्सा (वैद्यकीय)',
+      Accident: 'दुर्घटना (अपघात)',
+    },
+  },
+};
 
 function compressImageToDataUrl(file, maxWidth = 600) {
   return new Promise((resolve, reject) => {
@@ -294,8 +353,11 @@ function MapClickSelector({ onSelectCoordinates }) {
   return null;
 }
 
-export default function CitizenPortal() {
+export default function CitizenPortal({ language = 'en' }) {
   const { incidents, resources, shelters, isLiteMode, addIncident } = useCrisis();
+  const t = TRANSLATIONS[language] || TRANSLATIONS.en;
+  const [isListening, setIsListening] = useState(false);
+  const [smsCopied, setSmsCopied] = useState(false);
 
   // SOS Form State
   const [type, setType] = useState('Fire');
@@ -517,10 +579,10 @@ export default function CitizenPortal() {
             </div>
             <div>
               <h1 className="text-base font-bold text-white sm:text-lg">
-                Emergency SOS Report
+                {t.sosHeading}
               </h1>
               <p className="text-xs text-slate-400">
-                Direct dispatch to Pune Command &amp; nearby units
+                {t.sosSubheading}
               </p>
             </div>
           </div>
@@ -583,7 +645,7 @@ export default function CitizenPortal() {
           {/* Incident Type Selector */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Incident Type
+              {t.incidentTypeLabel}
             </label>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {INCIDENT_TYPES.map((item) => {
@@ -605,7 +667,7 @@ export default function CitizenPortal() {
                     }`}
                   >
                     <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
+                    <span>{t.types[item.id] || item.label}</span>
                   </button>
                 );
               })}
@@ -665,12 +727,50 @@ export default function CitizenPortal() {
 
           {/* Description */}
           <div>
-            <label
-              htmlFor="incident-desc"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400"
-            >
-              Situation Details
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="incident-desc"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
+              >
+                {t.situationDetails}
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const SpeechRecognition =
+                    window.SpeechRecognition || window.webkitSpeechRecognition;
+                  if (!SpeechRecognition) {
+                    alert(
+                      'Voice-to-SOS is not supported in this browser. Please type your emergency details.',
+                    );
+                    return;
+                  }
+                  const recognition = new SpeechRecognition();
+                  recognition.lang =
+                    language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+                  recognition.interimResults = false;
+                  recognition.maxAlternatives = 1;
+                  setIsListening(true);
+                  recognition.onresult = (event) => {
+                    const transcript = event.results?.[0]?.[0]?.transcript || '';
+                    if (transcript) {
+                      setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript));
+                    }
+                  };
+                  recognition.onerror = () => setIsListening(false);
+                  recognition.onend = () => setIsListening(false);
+                  recognition.start();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  isListening
+                    ? 'border-rose-400 bg-rose-500/20 text-rose-300 animate-pulse'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400/60 hover:text-amber-300'
+                }`}
+              >
+                {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                <span>{isListening ? t.listening : t.speakSos}</span>
+              </button>
+            </div>
             <textarea
               id="incident-desc"
               rows={3}
@@ -772,8 +872,50 @@ export default function CitizenPortal() {
             }
           >
             <Send className="h-4 w-4" />
-            <span>Broadcast Emergency SOS</span>
+            <span>{t.broadcastSos}</span>
           </button>
+
+          {/* Offline Emergency SMS Fallback in Lite Mode */}
+          {isLiteMode && (() => {
+            const zoneShort = (locationLabel || 'Pune').split(',')[0].trim();
+            const smsCode = `AEGIS#${type.toUpperCase()}#${priority.toUpperCase()}#${coords.lat},${coords.lng}#${zoneShort}`;
+            const smsHref = `sms:112?body=${encodeURIComponent(smsCode)}`;
+            return (
+              <div className="rounded-md border-2 border-amber-400 bg-black p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-bold text-amber-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageSquare className="h-4 w-4" />
+                    Zero-Data SMS Fallback
+                  </span>
+                  <span className="font-mono text-[10px] uppercase text-slate-400">OFFLINE</span>
+                </div>
+                <p className="mt-2 break-all rounded border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-[11px] text-white">
+                  {smsCode}
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(smsCode);
+                      setSmsCopied(true);
+                      setTimeout(() => setSmsCopied(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-white px-2.5 py-1.5 font-semibold text-white hover:bg-white hover:text-black"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{smsCopied ? 'Copied!' : 'Copy SMS Code'}</span>
+                  </button>
+                  <a
+                    href={smsHref}
+                    className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-400 px-2.5 py-1.5 font-bold text-black hover:bg-amber-300"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Send SMS to 112</span>
+                  </a>
+                </div>
+              </div>
+            );
+          })()}
         </form>
       </section>
 
@@ -784,7 +926,7 @@ export default function CitizenPortal() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-white sm:text-lg">
-                {isLiteMode ? 'Pune Low-Bandwidth Tactical Feed' : 'Live Pune Crisis Map'}
+                {isLiteMode ? 'Pune Low-Bandwidth Tactical Feed' : t.liveMapHeading}
               </h2>
               <p className="text-xs text-slate-400">
                 {isLiteMode
@@ -855,6 +997,40 @@ export default function CitizenPortal() {
               >
                 <DarkTileLayer />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
+
+                {/* Active Hazard Danger Radius Rings */}
+                {incidents
+                  .filter(
+                    (inc) =>
+                      inc.status !== 'Resolved' &&
+                      (inc.priority === 'Critical' || inc.priority === 'High'),
+                  )
+                  .map((inc) => {
+                    const radius = inc.priority === 'Critical' ? 450 : 250;
+                    const color =
+                      inc.type === 'Fire'
+                        ? '#ef4444'
+                        : inc.type === 'Flood'
+                          ? '#3b82f6'
+                          : inc.type === 'Accident'
+                            ? '#f59e0b'
+                            : '#10b981';
+                    return (
+                      <Circle
+                        key={`hazard-ring-${inc.id}`}
+                        center={[inc.lat, inc.lng]}
+                        radius={radius}
+                        pathOptions={{
+                          color,
+                          fillColor: color,
+                          fillOpacity: 0.18,
+                          weight: 1.5,
+                        }}
+                      >
+                        <Tooltip sticky>Active Hazard Zone — Keep Clear</Tooltip>
+                      </Circle>
+                    );
+                  })}
 
                 {/* Dispatched Unit -> Target Incident Route Polylines */}
                 {resources
@@ -1290,7 +1466,7 @@ export default function CitizenPortal() {
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
                     <span className="inline-flex items-center gap-1.5">
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      Safe Path Guidance
+                      {t.safePathHeading}
                     </span>
                     {safeCorridor && (
                       <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
@@ -1334,6 +1510,17 @@ export default function CitizenPortal() {
                         <Phone className="h-3 w-3 text-emerald-400" />
                         {nearestShelter.contact}
                       </p>
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `I am safe. Heading to ${nearestShelter.name} via AegisResponse Safe Path. Location: https://maps.google.com/?q=${nearestShelter.lat},${nearestShelter.lng}`,
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition-colors hover:bg-emerald-500"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>Share &apos;I&apos;m Safe&apos; via WhatsApp</span>
+                      </a>
                     </div>
                   ) : (
                     <p className="mt-2 text-xs text-red-400">
