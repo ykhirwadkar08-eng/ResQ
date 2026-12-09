@@ -50,6 +50,13 @@ export async function apiRequest(path, options = {}) {
     headers,
   });
 
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) {
+    const err = new Error('Static hosting fallback (no API backend)');
+    err.status = 404;
+    throw err;
+  }
+
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const err = new Error(payload.error || `Request failed (${response.status})`);
@@ -58,6 +65,12 @@ export async function apiRequest(path, options = {}) {
     throw err;
   }
   return payload;
+}
+
+export function isOfflineFallbackError(err) {
+  if (!err) return false;
+  if (err.status === 404 || err.status === 405 || !err.status) return true;
+  return /404|failed to fetch|network|static hosting/i.test(err.message || '');
 }
 
 export function subscribeRealtimeStream(onEvent) {
