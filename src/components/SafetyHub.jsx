@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
+import { MapContainer, Marker, Popup } from 'react-leaflet';
 import {
   Activity,
   BriefcaseMedical,
@@ -21,8 +20,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
-
-const PUNE_CENTER = [18.5204, 73.8567];
+import DarkTileLayer from './DarkTileLayer';
+import {
+  createIncidentIcon,
+  createShelterIcon,
+  PUNE_CENTER,
+} from '../utils/mapHelpers';
 
 const HELPLINES = [
   {
@@ -142,29 +145,11 @@ const GO_BAG_ITEMS = [
   { id: 'whistle', label: 'Emergency Whistle, N95 Masks & Rain Poncho' },
 ];
 
-function createShelterStatusIcon(pct) {
-  const isFull = pct >= 100;
-  const isAmber = pct >= 75 && pct < 100;
-  const bg = isFull ? '#dc2626' : isAmber ? '#d97706' : '#059669';
-  const border = isFull ? '#fca5a5' : isAmber ? '#fde68a' : '#6ee7b7';
-
-  return L.divIcon({
-    className: 'aegis-div-icon',
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    popupAnchor: [0, -15],
-    html: `
-      <div style="width:30px;height:30px;border-radius:8px;background:${bg};border:2px solid ${border};display:flex;align-items:center;justify-content:center;color:#ffffff;font-size:10px;font-weight:800;box-shadow:0 2px 10px rgba(0,0,0,0.6);">
-        ${isFull ? 'FULL' : `${Math.round(pct)}%`}
-      </div>
-    `,
-  });
-}
-
 export default function SafetyHub() {
-  const { shelters, updateShelterOccupancy, isLiteMode } = useCrisis();
+  const { shelters, incidents, updateShelterOccupancy, isLiteMode } = useCrisis();
 
   const [activeFilter, setActiveFilter] = useState('All Shelters');
+  const [showHazardsOnMap, setShowHazardsOnMap] = useState(true);
   const [activeProtocol, setActiveProtocol] = useState('flood');
   const [checkedItems, setCheckedItems] = useState(() => ({
     water: true,
@@ -287,43 +272,95 @@ export default function SafetyHub() {
 
         {/* Leaflet Shelter Map (when !isLiteMode) */}
         {!isLiteMode && (
-          <div className="mt-4 h-[300px] w-full overflow-hidden rounded-lg border border-slate-800">
-            <MapContainer
-              center={PUNE_CENTER}
-              zoom={12}
-              scrollWheelZoom
-              className="h-full w-full"
-            >
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
-                url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-              />
-              {filteredShelters.map((shelter) => {
-                const pct =
-                  shelter.totalCapacity > 0
-                    ? (shelter.currentOccupancy / shelter.totalCapacity) * 100
-                    : 100;
-                const free = Math.max(0, shelter.totalCapacity - shelter.currentOccupancy);
-                return (
-                  <Marker
-                    key={shelter.id}
-                    position={[shelter.lat, shelter.lng]}
-                    icon={createShelterStatusIcon(pct)}
-                  >
-                    <Popup>
-                      <div className="min-w-[190px] text-xs">
-                        <p className="font-bold text-slate-900">{shelter.name}</p>
-                        <p className="mt-0.5 text-slate-600">{shelter.address}</p>
-                        <p className="mt-1 font-semibold text-slate-900">
-                          {free} beds open ({shelter.currentOccupancy}/{shelter.totalCapacity})
-                        </p>
-                        <p className="mt-0.5 text-slate-700">{shelter.contact}</p>
-                      </div>
-                    </Popup>
-                  </Marker>
-                );
-              })}
-            </MapContainer>
+          <div className="mt-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />
+                  &lt;75% Occupied
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-600" />
+                  75–99% Occupied
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-red-600" />
+                  Full
+                </span>
+                {showHazardsOnMap && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+                    Active Incident Hazard
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHazardsOnMap((prev) => !prev)}
+                className={`rounded-md border px-2.5 py-1 font-semibold transition-colors ${
+                  showHazardsOnMap
+                    ? 'border-red-500/40 bg-red-500/10 text-red-300'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                {showHazardsOnMap ? 'Hide Active Hazards' : 'Show Active Hazards'}
+              </button>
+            </div>
+            <div className="h-[320px] w-full overflow-hidden rounded-lg border border-slate-800">
+              <MapContainer
+                center={PUNE_CENTER}
+                zoom={12}
+                scrollWheelZoom
+                className="h-full w-full"
+              >
+                <DarkTileLayer />
+                {filteredShelters.map((shelter) => {
+                  const pct =
+                    shelter.totalCapacity > 0
+                      ? (shelter.currentOccupancy / shelter.totalCapacity) * 100
+                      : 100;
+                  const free = Math.max(0, shelter.totalCapacity - shelter.currentOccupancy);
+                  return (
+                    <Marker
+                      key={shelter.id}
+                      position={[shelter.lat, shelter.lng]}
+                      icon={createShelterIcon(pct)}
+                    >
+                      <Popup>
+                        <div className="min-w-[190px] text-xs">
+                          <p className="font-bold text-slate-900">{shelter.name}</p>
+                          <p className="mt-0.5 text-slate-600">{shelter.address}</p>
+                          <p className="mt-1 font-semibold text-slate-900">
+                            {free} beds open ({shelter.currentOccupancy}/{shelter.totalCapacity})
+                          </p>
+                          <p className="mt-0.5 text-slate-700">{shelter.contact}</p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  );
+                })}
+                {showHazardsOnMap &&
+                  incidents
+                    .filter((inc) => inc.status !== 'Resolved')
+                    .map((inc) => (
+                      <Marker
+                        key={inc.id}
+                        position={[inc.lat, inc.lng]}
+                        icon={createIncidentIcon(inc.priority)}
+                      >
+                        <Popup>
+                          <div className="min-w-[180px] text-xs">
+                            <p className="font-bold text-red-600">
+                              {inc.id} · {inc.priority} {inc.type}
+                            </p>
+                            <p className="mt-0.5 font-semibold text-slate-900">{inc.title}</p>
+                            <p className="mt-0.5 text-slate-600">{inc.location}</p>
+                          </div>
+                        </Popup>
+                      </Marker>
+                    ))}
+              </MapContainer>
+            </div>
           </div>
         )}
 

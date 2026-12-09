@@ -1,38 +1,29 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
-.leaflet-container {
-  background-color: #020617;
-  font-family: inherit;
-}
-
-.aegis-div-icon {
-  background: transparent;
-  border: none;
-}
-
-@keyframes aegis-pulse {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.9;
-  }
-  70% {
-    transform: scale(1.9);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.9);
-    opacity: 0;
-  }
-}
-
-.aegis-pulse-ring {
-  animation: aegis-pulse 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+body {
+  background-color: #050b18;
+  color: #f1f5f9;
 }
 
 .leaflet-container {
-  background-color: #020617;
+  background-color: #07132c;
   font-family: inherit;
+}
+
+/* Deep midnight-blue tactical basemap filter on OpenStreetMap tiles */
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(98%) saturate(135%);
+}
+
+.leaflet-control-attribution {
+  background: rgba(6, 13, 31, 0.75) !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #60a5fa !important;
 }
 
 .aegis-div-icon {

@@ -1,312 +1,327 @@
 import { useState } from 'react';
 import {
   Activity,
-  Building2,
-  Eye,
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  Home,
+  Menu,
   Radio,
-  RotateCcw,
+  Search,
   ShieldAlert,
-  ShieldCheck,
-  Siren,
+  Sparkles,
   Truck,
+  User,
   Users,
-  Zap,
+  X,
 } from 'lucide-react';
+import AiAssistantPanel from './components/AiAssistantPanel';
+import AlertsUpdatesPanel from './components/AlertsUpdatesPanel';
 import CitizenPortal from './components/CitizenPortal';
+import CrisisAnalytics from './components/CrisisAnalytics';
+import OverviewDashboard from './components/OverviewDashboard';
 import ResponderDashboard from './components/ResponderDashboard';
+import SafetyHub from './components/SafetyHub';
 import { CrisisProvider, useCrisis } from './context/CrisisContext';
 
-const TABS = [
-  { id: 'citizen', label: 'Citizen Portal', icon: Users },
-  { id: 'responder', label: 'Responder Command', icon: Radio },
-  { id: 'shelters', label: 'Shelters & Safety', icon: Building2 },
+const NAV_ITEMS = [
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    title: 'Emergency Response Dashboard',
+    icon: Home,
+  },
+  {
+    id: 'incidents',
+    label: 'Incidents',
+    title: 'Incident SOS & Live Tracker',
+    icon: AlertTriangle,
+  },
+  {
+    id: 'resources',
+    label: 'Resources',
+    title: 'Shelters & Emergency Resources',
+    icon: Truck,
+  },
+  {
+    id: 'teams',
+    label: 'Response Teams',
+    title: 'Responder Command & Fleet Dispatch',
+    icon: Users,
+  },
+  {
+    id: 'ai',
+    label: 'AI Assistant',
+    title: 'RESQ-AI Tactical Copilot',
+    icon: Sparkles,
+  },
+  {
+    id: 'alerts',
+    label: 'Alerts & Updates',
+    title: 'Alerts & Broadcast Updates',
+    icon: Bell,
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics',
+    title: 'Crisis Operations Analytics',
+    icon: BarChart3,
+  },
 ];
 
 function CommandCenterShell() {
-  const [activeTab, setActiveTab] = useState('responder');
+  const [activeView, setActiveView] = useState('dashboard');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [disasterMode, setDisasterMode] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const {
     incidents,
-    resources,
-    shelters,
     activeIncidentsCount,
     isLiteMode,
     toggleLiteMode,
-    simulateNewCrisis,
-    resetDemoData,
   } = useCrisis();
 
   const criticalCount = incidents.filter(
     (inc) => inc.priority === 'Critical' && inc.status !== 'Resolved',
   ).length;
-  const availableUnits = resources.filter((res) => res.status === 'Available').length;
-  const deployedUnits = resources.length - availableUnits;
-  const totalShelterCapacity = shelters.reduce((sum, s) => sum + s.totalCapacity, 0);
-  const totalShelterOccupancy = shelters.reduce((sum, s) => sum + s.currentOccupancy, 0);
-  const availableBeds = totalShelterCapacity - totalShelterOccupancy;
 
-  const rootClass = isLiteMode
-    ? 'min-h-screen bg-black text-white antialiased selection:bg-amber-400 selection:text-black'
-    : 'min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-red-500/30 selection:text-red-100';
+  const currentNav =
+    NAV_ITEMS.find((item) => item.id === activeView) || NAV_ITEMS[0];
 
-  const navClass = isLiteMode
-    ? 'sticky top-0 z-50 border-b-2 border-white bg-black'
-    : 'sticky top-0 z-50 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md';
+  const handleNavigate = (viewId) => {
+    setActiveView(viewId);
+    setMobileMenuOpen(false);
+  };
 
-  const cardClass = isLiteMode
-    ? 'rounded-lg border-2 border-white bg-black p-5'
-    : 'rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg shadow-black/25';
-
-  return (
-    <div className={rootClass}>
-      {/* Sticky Top Command Navigation */}
-      <header className={navClass}>
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand Logo & System Status */}
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between">
+      <div>
+        {/* Brand Header */}
+        <div className="flex items-center justify-between px-4 py-5">
           <div className="flex items-center gap-3">
-            <div
-              className={
-                isLiteMode
-                  ? 'flex h-9 w-9 items-center justify-center rounded-md border-2 border-white bg-black text-red-500'
-                  : 'flex h-9 w-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-500/15 text-red-500'
-              }
-            >
+            <div className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-blue-400/50 bg-gradient-to-br from-blue-600/40 to-sky-500/20 text-sky-300 shadow-lg shadow-blue-500/20">
               <ShieldAlert className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white sm:text-lg">
-                  AegisResponse
-                </span>
-                <span
-                  className={
-                    isLiteMode
-                      ? 'inline-flex items-center gap-1.5 rounded border border-emerald-400 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400'
-                      : 'inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400'
-                  }
-                >
-                  <span className="relative flex h-2 w-2">
-                    {!isLiteMode && (
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    )}
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                  </span>
-                  Live
-                </span>
-              </div>
-              <p className="hidden text-xs text-slate-400 sm:block">
-                Pune Emergency Operations &amp; Public Safety Grid
-              </p>
+              <span className="block text-base font-extrabold tracking-wide text-white">
+                RESQ-AI
+              </span>
+              <span className="block text-[10px] font-medium text-slate-400">
+                AI-Powered Emergency Response
+              </span>
             </div>
           </div>
-
-          {/* Role Switcher Tabs */}
-          <nav
-            aria-label="Role switcher"
-            className={
-              isLiteMode
-                ? 'order-3 flex w-full items-center gap-1.5 border-t border-white/30 pt-2 lg:order-2 lg:w-auto lg:border-t-0 lg:pt-0'
-                : 'order-3 flex w-full items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 lg:order-2 lg:w-auto'
-            }
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
           >
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm lg:flex-initial ${
-                    isActive
-                      ? isLiteMode
-                        ? 'border-2 border-white bg-white text-black'
-                        : 'bg-slate-800 text-white shadow-sm'
-                      : isLiteMode
-                        ? 'border border-slate-600 text-slate-200 hover:border-white'
-                        : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
-                  }`}
-                >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav aria-label="Primary sidebar navigation" className="mt-2 space-y-1 px-3">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            const showDot =
+              item.id === 'alerts' && (criticalCount > 0 || activeIncidentsCount > 0);
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all ${
+                  isActive
+                    ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-lg shadow-blue-600/25'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3">
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
-                  {tab.id === 'responder' && (
-                    <span
-                      className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
-                        activeIncidentsCount > 0
-                          ? 'bg-red-500 text-white'
-                          : 'bg-slate-700 text-slate-300'
-                      }`}
-                    >
-                      {activeIncidentsCount}
+                  <span>{item.label}</span>
+                </span>
+                {showDot && (
+                  <span className="h-2 w-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Sidebar Bottom Controls */}
+      <div className="space-y-2.5 border-t border-slate-800/80 p-4">
+        <div className="flex items-center justify-between rounded-xl border border-slate-700/50 bg-slate-900/75 px-3 py-2.5">
+          <span className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+            <Radio
+              className={`h-4 w-4 ${
+                disasterMode ? 'text-red-400 animate-pulse' : 'text-sky-400'
+              }`}
+            />
+            <span>Disaster Mode</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={disasterMode}
+            aria-label="Toggle Disaster Mode"
+            onClick={() => setDisasterMode((prev) => !prev)}
+            className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+              disasterMode ? 'bg-red-500' : 'bg-blue-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                disasterMode ? 'translate-x-5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleLiteMode}
+          className={`flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+            isLiteMode
+              ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+              : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+          }`}
+        >
+          <span>Low-Bandwidth Lite Mode</span>
+          <span>{isLiteMode ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      className={`min-h-screen bg-[radial-gradient(ellipse_at_top_right,_#11224d_0%,_#060d1f_55%,_#040814_100%)] text-slate-100 antialiased ${
+        disasterMode ? 'ring-2 ring-inset ring-red-500/50' : ''
+      }`}
+    >
+      <div className="flex min-h-screen">
+        {/* Desktop Fixed Sidebar */}
+        <aside className="hidden w-60 shrink-0 border-r border-slate-800/80 bg-[#070f24]/95 backdrop-blur-xl lg:block">
+          <div className="sticky top-0 h-screen">{sidebarContent}</div>
+        </aside>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 flex lg:hidden"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            />
+            <aside className="relative z-10 h-full w-64 border-r border-slate-800 bg-[#070f24]">
+              {sidebarContent}
+            </aside>
+          </div>
+        )}
+
+        {/* Main Content Column */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Top Command Header */}
+          <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#071026]/85 backdrop-blur-md">
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open navigation menu"
+                  className="rounded-lg border border-slate-700/80 bg-slate-900/80 p-2 text-slate-300 hover:text-white lg:hidden"
+                >
+                  <Menu className="h-4 w-4" />
+                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-base font-bold tracking-tight text-white sm:text-xl">
+                    {currentNav.title}
+                  </h1>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Live Monitoring
+                  </span>
+                  {disasterMode && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-red-500/50 bg-red-500/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-red-300">
+                      <Activity className="h-3 w-3" />
+                      Disaster Protocol Active
                     </span>
                   )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Utility Controls: Lite Mode & Demo Actions */}
-          <div className="order-2 flex items-center gap-2 lg:order-3">
-            <button
-              type="button"
-              onClick={toggleLiteMode}
-              aria-pressed={isLiteMode}
-              title="Toggle high-contrast minimal Lite Mode"
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                isLiteMode
-                  ? 'border-amber-400 bg-amber-400 text-black'
-                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Lite Mode</span>
-            </button>
-
-            <div className="hidden h-5 w-px bg-slate-800 sm:block" />
-
-            <button
-              type="button"
-              onClick={simulateNewCrisis}
-              title="Spawn a simulated critical incident in Pune"
-              className={
-                isLiteMode
-                  ? 'inline-flex items-center gap-1.5 rounded-md border border-red-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500 hover:text-white'
-                  : 'inline-flex items-center gap-1.5 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-400 transition-colors hover:border-red-500/60 hover:bg-red-500/20'
-              }
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Simulate Crisis</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={resetDemoData}
-              title="Reset all Pune demo incidents, units, and shelters"
-              className={
-                isLiteMode
-                  ? 'inline-flex items-center gap-1.5 rounded-md border border-slate-500 bg-black px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-white'
-                  : 'inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200'
-              }
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Reset Data</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {/* Global Telemetry Strip */}
-        <section aria-label="Live telemetry summary" className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Active Incidents</span>
-              <Siren className="h-4 w-4 text-red-500" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{activeIncidentsCount}</span>
-              <span className="text-xs text-red-400">{criticalCount} Critical</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Total Logged</span>
-              <Activity className="h-4 w-4 text-amber-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{incidents.length}</span>
-              <span className="text-xs text-slate-400">Pune Metro</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Response Units</span>
-              <Truck className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">
-                {availableUnits}/{resources.length}
-              </span>
-              <span className="text-xs text-amber-400">{deployedUnits} Deployed</span>
-            </div>
-          </div>
-
-          <div className={cardClass}>
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>Shelter Capacity</span>
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white">{availableBeds}</span>
-              <span className="text-xs text-emerald-400">
-                Open Beds ({shelters.length} Hubs)
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Tab Views */}
-        {activeTab === 'citizen' && <CitizenPortal />}
-
-        {activeTab === 'responder' && <ResponderDashboard />}
-
-        {activeTab === 'shelters' && (
-          <section className={cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
-              <div>
-                <h1 className="text-lg font-bold text-white">Shelters &amp; Safety</h1>
-                <p className="text-sm text-slate-400">
-                  Verified relief hubs across Pune with live bed availability and medical support.
-                </p>
+                </div>
               </div>
-              <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-xs font-semibold text-emerald-400">
-                {availableBeds} / {totalShelterCapacity} Beds Available
-              </span>
-            </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {shelters.map((shelter) => {
-                const free = shelter.totalCapacity - shelter.currentOccupancy;
-                const pct = Math.round((shelter.currentOccupancy / shelter.totalCapacity) * 100);
-                return (
-                  <div
-                    key={shelter.id}
-                    className={
-                      isLiteMode
-                        ? 'rounded-md border border-white p-3.5'
-                        : 'rounded-lg border border-slate-800 bg-slate-950/60 p-3.5'
-                    }
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-white">{shelter.name}</h2>
-                      <span className="shrink-0 font-mono text-xs text-emerald-400">
-                        {free} free
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-400">{shelter.address}</p>
-                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className={`h-full ${
-                          pct > 85 ? 'bg-red-500' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-400'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>
-                        {shelter.currentOccupancy} / {shelter.totalCapacity} occupied
-                      </span>
-                      <span>{shelter.contact}</span>
-                    </div>
-                  </div>
-                );
-              })}
+              {/* Search, Notification Bell & User */}
+              <div className="flex flex-1 items-center justify-end gap-2.5 sm:flex-initial">
+                <div className="relative w-full max-w-xs sm:w-64 md:w-72">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search incidents, locations, or resources..."
+                    className="w-full rounded-xl border border-slate-700/60 bg-slate-900/75 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('alerts')}
+                  aria-label="Open Alerts and Updates"
+                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-700/60 bg-slate-900/80 text-slate-300 transition-colors hover:border-blue-500/50 hover:text-white"
+                >
+                  <Bell className="h-4 w-4" />
+                  {activeIncidentsCount > 0 && (
+                    <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('teams')}
+                  aria-label="Commander Profile"
+                  title="Command Operations Lead"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-blue-400/40 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md shadow-blue-900/40"
+                >
+                  <User className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-          </section>
-        )}
-      </main>
+          </header>
+
+          {/* Active Workspace Content */}
+          <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6">
+            {activeView === 'dashboard' && (
+              <OverviewDashboard
+                searchQuery={searchQuery}
+                onNavigate={handleNavigate}
+                disasterMode={disasterMode}
+              />
+            )}
+            {activeView === 'incidents' && <CitizenPortal />}
+            {activeView === 'resources' && <SafetyHub />}
+            {activeView === 'teams' && <ResponderDashboard />}
+            {activeView === 'ai' && (
+              <AiAssistantPanel onNavigate={handleNavigate} />
+            )}
+            {activeView === 'alerts' && (
+              <AlertsUpdatesPanel
+                disasterMode={disasterMode}
+                onToggleDisasterMode={() => setDisasterMode((p) => !p)}
+              />
+            )}
+            {activeView === 'analytics' && <CrisisAnalytics />}
+          </main>
+        </div>
+      </div>
     </div>
   );
 }

@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
+import { haversineDistanceKm } from '../utils/mapHelpers';
+import TacticalDispatchMap from './TacticalDispatchMap';
 
 const TRIAGE_FILTERS = ['All Active', 'Critical', 'Unassigned', 'Resolved'];
 const UNIT_FILTERS = ['All Units', 'Available', 'Deployed'];
@@ -34,17 +36,6 @@ const INCIDENT_TYPE_META = {
   Medical: { icon: HeartPulse, badge: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400' },
   Accident: { icon: AlertTriangle, badge: 'border-amber-400/40 bg-amber-400/15 text-amber-300' },
 };
-
-function haversineDistanceKm(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 function formatRelativeTime(isoString) {
   const ts = Date.parse(isoString);
@@ -264,6 +255,19 @@ export default function ResponderDashboard() {
           </div>
         </div>
       </section>
+
+      {/* Live Tactical Dispatch Map */}
+      <TacticalDispatchMap
+        incidents={filteredIncidents}
+        allIncidents={incidents}
+        resources={resources}
+        shelters={shelters}
+        selectedIncident={selectedIncident}
+        nearestMatchUnitId={nearestMatchUnitId}
+        isLiteMode={isLiteMode}
+        onSelectIncident={setSelectedIncidentId}
+        onDispatchUnit={assignResourceToIncident}
+      />
 
       {/* Main 2-Column Command Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

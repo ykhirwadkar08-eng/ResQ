@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer, useMapEvents } from 'react-leaflet';
+import { MapContainer, Marker, Popup, useMapEvents } from 'react-leaflet';
 import {
   AlertTriangle,
   Camera,
@@ -20,8 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
-
-const PUNE_CENTER = [18.5204, 73.8567];
+import DarkTileLayer from './DarkTileLayer';
+import {
+  createIncidentIcon,
+  createReportPinIcon,
+  createShelterIcon,
+  createUnitIcon,
+  haversineDistanceKm,
+  PUNE_CENTER,
+} from '../utils/mapHelpers';
 
 const PUNE_ZONES = [
   { id: 'kothrud', label: 'Kothrud, Pune', lat: 18.5074, lng: 73.8077 },
@@ -80,17 +86,6 @@ const PRESET_CHIPS = [
 
 const STATUS_STEPS = ['Reported', 'Verified', 'Dispatched', 'Resolved'];
 
-function haversineDistanceKm(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
 function compressImageToDataUrl(file, maxWidth = 600) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -117,70 +112,6 @@ function compressImageToDataUrl(file, maxWidth = 600) {
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
-  });
-}
-
-function createIncidentIcon(priority) {
-  const color = priority === 'Critical' ? '#ef4444' : priority === 'High' ? '#fbbf24' : '#f97316';
-  return L.divIcon({
-    className: 'aegis-div-icon',
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
-    html: `
-      <div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
-        <span class="aegis-pulse-ring" style="position:absolute;width:22px;height:22px;border-radius:9999px;background:${color};opacity:0.65;"></span>
-        <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:${color};border:2px solid #ffffff;box-shadow:0 0 10px ${color};"></span>
-      </div>
-    `,
-  });
-}
-
-function createUnitIcon(unitCode, status) {
-  const bg = status === 'Available' ? '#0284c7' : '#3b82f6';
-  const border = status === 'Available' ? '#7dd3fc' : '#fde047';
-  return L.divIcon({
-    className: 'aegis-div-icon',
-    iconSize: [54, 24],
-    iconAnchor: [27, 12],
-    popupAnchor: [0, -12],
-    html: `
-      <div style="background:${bg};color:#ffffff;border:1.5px solid ${border};border-radius:6px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:0.03em;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.6);">
-        ${unitCode}
-      </div>
-    `,
-  });
-}
-
-function createShelterIcon() {
-  return L.divIcon({
-    className: 'aegis-div-icon',
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    popupAnchor: [0, -13],
-    html: `
-      <div style="width:26px;height:26px;border-radius:7px;background:#059669;border:2px solid #6ee7b7;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(16,185,129,0.45);">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-          <path d="m9 12 2 2 4-4"/>
-        </svg>
-      </div>
-    `,
-  });
-}
-
-function createReportPinIcon() {
-  return L.divIcon({
-    className: 'aegis-div-icon',
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    popupAnchor: [0, -15],
-    html: `
-      <div style="position:relative;width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
-        <span style="position:absolute;width:26px;height:26px;border-radius:9999px;background:rgba(251,191,36,0.28);border:1.5px solid #fbbf24;"></span>
-        <span style="position:relative;width:12px;height:12px;border-radius:9999px;background:#fbbf24;border:2px solid #020617;box-shadow:0 0 12px #fbbf24;"></span>
-      </div>
-    `,
   });
 }
 
@@ -699,10 +630,7 @@ export default function CitizenPortal() {
                 scrollWheelZoom
                 className="h-full w-full"
               >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
-                  url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                />
+                <DarkTileLayer />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
 
                 {/* Selected Report Pin */}
