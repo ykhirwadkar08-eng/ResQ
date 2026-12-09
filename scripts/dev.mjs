@@ -18,7 +18,7 @@ function start(name, command, args) {
 }
 
 start('api', 'node', ['server/index.js']);
-start('vite', 'npx', ['vite', '--port', '5174']);
+start('vite', 'npx', ['vite', '--port', '5173']);
 
 function shutdown() {
   for (const child of children) {

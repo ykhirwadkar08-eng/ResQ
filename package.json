@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
+    "dev:vite": "vite --port 5173",
     "server": "node server/index.js",
     "dev:all": "node scripts/dev.mjs",
     "build": "vite build",
