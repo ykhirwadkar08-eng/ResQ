@@ -38,6 +38,14 @@ import {
   resetSimulationScenario,
   simulateCriticalIncidentScenario,
 } from '../services/simulationService.js';
+import {
+  advanceVehicleDispatchStatus,
+  completeActiveDispatches,
+  createDemoIncidentAndAutoDispatch,
+  getSimulationState,
+  pauseSimulation,
+  resumeSimulation,
+} from '../services/dispatchSimulationEngine.js';
 import { sendSmsBroadcast } from '../services/smsService.js';
 
 const router = express.Router();
@@ -89,6 +97,7 @@ router.get('/bootstrap', (_req, res) => {
     hazardZones: computeHazardZones(incidents),
     metrics: computeDashboardMetrics(db),
     activityLogs: logs,
+    simulationState: getSimulationState(db),
   });
 });
 
@@ -1052,6 +1061,81 @@ router.post('/alerts', async (req, res) => {
 
   broadcastEvent('alert:created', { alertId: id, severity });
   return res.status(201).json({ id, deliveryStatus });
+});
+
+// Simulated Live Emergency Dispatch & Vehicle Movement Controls
+router.post('/simulation/demo-incident', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const category = String(req.body?.category || 'Fire');
+    const result = await createDemoIncidentAndAutoDispatch(db, category, req.user);
+    broadcastEvent('incident:created', { incidentId: result.incidentId, incidentCode: result.incidentCode });
+    broadcastEvent('resource:updated', { source: 'demo-incident' });
+    broadcastEvent('simulation:tick', getSimulationState(db));
+    return res.status(201).json({ ok: true, ...result, simulationState: getSimulationState(db) });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    return next(err);
+  }
+});
+
+router.post('/simulation/pause', (req, res) => {
+  const db = getDb();
+  pauseSimulation();
+  logActivity(db, {
+    actor: req.user,
+    action: 'SIMULATION_PAUSED',
+    entityType: 'simulation',
+    entityId: 'dispatch-sim',
+    details: { message: 'Vehicle movement simulation paused by commander.' },
+  });
+  const state = getSimulationState(db);
+  broadcastEvent('simulation:tick', state);
+  return res.json({ ok: true, simulationState: state });
+});
+
+router.post('/simulation/resume', (req, res) => {
+  const db = getDb();
+  resumeSimulation();
+  logActivity(db, {
+    actor: req.user,
+    action: 'SIMULATION_RESUMED',
+    entityType: 'simulation',
+    entityId: 'dispatch-sim',
+    details: { message: 'Vehicle movement simulation resumed by commander.' },
+  });
+  const state = getSimulationState(db);
+  broadcastEvent('simulation:tick', state);
+  return res.json({ ok: true, simulationState: state });
+});
+
+router.post('/simulation/complete', (req, res) => {
+  const db = getDb();
+  const result = completeActiveDispatches(db, req.user);
+  const state = getSimulationState(db);
+  broadcastEvent('resource:updated', { source: 'simulation-complete' });
+  broadcastEvent('incident:updated', { source: 'simulation-complete' });
+  broadcastEvent('simulation:tick', state);
+  return res.json({ ok: true, ...result, simulationState: state });
+});
+
+router.post('/simulation/dispatch-status', (req, res, next) => {
+  try {
+    const db = getDb();
+    const { dispatchId, targetStatus } = req.body || {};
+    if (!dispatchId || !targetStatus) {
+      return res.status(400).json({ error: 'dispatchId and targetStatus are required.' });
+    }
+    const result = advanceVehicleDispatchStatus(db, dispatchId, targetStatus, req.user);
+    const state = getSimulationState(db);
+    broadcastEvent('resource:updated', { source: 'dispatch-status' });
+    broadcastEvent('incident:updated', { source: 'dispatch-status' });
+    broadcastEvent('simulation:tick', state);
+    return res.json({ ...result, simulationState: state });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    return next(err);
+  }
 });
 
 export default router;

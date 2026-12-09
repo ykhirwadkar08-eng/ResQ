@@ -72,6 +72,7 @@ export function subscribeRealtimeStream(onEvent) {
     'team:updated',
     'volunteer:updated',
     'alert:created',
+    'simulation:tick',
   ];
 
   const handlers = events.map((evtName) => {
