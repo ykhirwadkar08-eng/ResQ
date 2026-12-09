@@ -145,6 +145,11 @@ export function CrisisProvider({ children }) {
     hazardZones: [],
     metrics: null,
     activityLogs: [],
+    simulationState: {
+      paused: false,
+      demoModeLabel: 'SIMULATED MOVEMENT — DEMO MODE',
+      dispatches: [],
+    },
   });
   const [myReports, setMyReports] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -187,6 +192,11 @@ export function CrisisProvider({ children }) {
           hazardZones: boot.hazardZones || [],
           metrics: boot.metrics || null,
           activityLogs: boot.activityLogs || [],
+          simulationState: boot.simulationState || {
+            paused: false,
+            demoModeLabel: 'SIMULATED MOVEMENT — DEMO MODE',
+            dispatches: [],
+          },
         });
         setMyReports(mine.incidents || []);
         setError('');
@@ -227,11 +237,31 @@ export function CrisisProvider({ children }) {
 
   // Real-time SSE sync across both Citizen Portal and Admin Command Centre
   useEffect(() => {
-    const unsubscribe = subscribeRealtimeStream(() => {
+    const unsubscribe = subscribeRealtimeStream(async (evtName, eventMsg) => {
+      if (evtName === 'simulation:tick') {
+        const simPayload = eventMsg?.payload;
+        if (isAdmin && simPayload && Array.isArray(simPayload.dispatches)) {
+          setData((prev) => ({
+            ...prev,
+            simulationState: simPayload,
+          }));
+        } else {
+          try {
+            const mineSim = await apiRequest('/api/my-dispatches');
+            setData((prev) => ({
+              ...prev,
+              simulationState: mineSim,
+            }));
+          } catch {
+            // ignore transient poll errors
+          }
+        }
+        return;
+      }
       refreshData({ silent: true });
     });
     return unsubscribe;
-  }, [refreshData]);
+  }, [refreshData, isAdmin]);
 
   // Citizen Actions
   const submitIncident = useCallback(
@@ -561,6 +591,48 @@ export function CrisisProvider({ children }) {
     [refreshData],
   );
 
+  const adminTriggerDemoIncident = useCallback(
+    async (category) => {
+      const res = await apiRequest('/api/admin/simulation/demo-incident', {
+        method: 'POST',
+        body: JSON.stringify({ category }),
+      });
+      await refreshData({ silent: true });
+      return res;
+    },
+    [refreshData],
+  );
+
+  const adminPauseSimulation = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/pause', { method: 'POST' });
+    setData((prev) => ({ ...prev, simulationState: res.simulationState }));
+    return res;
+  }, []);
+
+  const adminResumeSimulation = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/resume', { method: 'POST' });
+    setData((prev) => ({ ...prev, simulationState: res.simulationState }));
+    return res;
+  }, []);
+
+  const adminCompleteActiveDispatches = useCallback(async () => {
+    const res = await apiRequest('/api/admin/simulation/complete', { method: 'POST' });
+    await refreshData({ silent: true });
+    return res;
+  }, [refreshData]);
+
+  const adminAdvanceDispatchStatus = useCallback(
+    async (dispatchId, targetStatus) => {
+      const res = await apiRequest('/api/admin/simulation/dispatch-status', {
+        method: 'POST',
+        body: JSON.stringify({ dispatchId, targetStatus }),
+      });
+      await refreshData({ silent: true });
+      return res;
+    },
+    [refreshData],
+  );
+
   const activeIncidentsCount = useMemo(
     () =>
       data.incidents.filter(
@@ -597,6 +669,11 @@ export function CrisisProvider({ children }) {
         adminInitSimulation,
         adminSimulateCriticalIncident,
         adminResetSimulation,
+        adminTriggerDemoIncident,
+        adminPauseSimulation,
+        adminResumeSimulation,
+        adminCompleteActiveDispatches,
+        adminAdvanceDispatchStatus,
         adminCreateShelter,
         adminUpdateShelter,
         adminCreateTeam,

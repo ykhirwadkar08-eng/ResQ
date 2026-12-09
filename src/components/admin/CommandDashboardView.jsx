@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MapContainer, Marker, Popup, useMap } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, Popup, useMap } from 'react-leaflet';
 import {
   Activity,
   AlertTriangle,
@@ -21,10 +21,12 @@ import { useCrisis } from '../../context/CrisisContext';
 import {
   createIncidentIcon,
   createUnitIcon,
+  createVehicleMarkerIcon,
   PUNE_CENTER,
 } from '../../utils/mapHelpers';
 import DarkTileLayer from '../DarkTileLayer';
 import { getEffectiveThreat } from '../common/ThreatBadge';
+import DemoControlPanel from './DemoControlPanel';
 
 function formatTimeAgo(isoString) {
   const ts = Date.parse(isoString);
@@ -66,7 +68,17 @@ export default function CommandDashboardView({
   onOpenIncident,
   onNavigate,
 }) {
-  const { incidents, resources, shelters, metrics, isLiteMode } = useCrisis();
+  const { incidents, resources, shelters, metrics, simulationState, isLiteMode } = useCrisis();
+  const simDispatches = useMemo(() => simulationState?.dispatches || [], [simulationState?.dispatches]);
+  const ambientPatrols = useMemo(() => simulationState?.ambientPatrols || [], [simulationState?.ambientPatrols]);
+  const simDispatchResourceIds = useMemo(
+    () =>
+      new Set([
+        ...simDispatches.map((d) => d.resourceId),
+        ...ambientPatrols.map((p) => p.resourceId),
+      ]),
+    [simDispatches, ambientPatrols],
+  );
   const [renderNow] = useState(() => Date.now());
   const [selectedId, setSelectedId] = useState(null);
   const [focusTarget, setFocusTarget] = useState(null);
@@ -284,6 +296,9 @@ export default function CommandDashboardView({
         </div>
       </section>
 
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
+
       {/* Row 2: Live Incident Map (8 cols) + Live Incident Feed (4 cols) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <section className={`${glassCard} flex flex-col p-4 lg:col-span-8`}>
@@ -355,12 +370,78 @@ export default function CommandDashboardView({
                 })}
 
                 {showTeams &&
-                  resources.map((unit) => (
+                  simDispatches.map((d) =>
+                    Array.isArray(d.routeCoords) && d.routeCoords.length >= 2 ? (
+                      <Polyline
+                        key={`dash-route-${d.id}`}
+                        positions={d.routeCoords}
+                        pathOptions={{
+                          color: d.vehicleRole === 'FIRE_ENGINE' ? '#ef4444' : '#38bdf8',
+                          weight: 3,
+                          opacity: 0.85,
+                        }}
+                      />
+                    ) : null,
+                  )}
+
+                {showTeams &&
+                  simDispatches.map((d) => (
                     <Marker
-                      key={unit.id}
-                      position={[unit.lat, unit.lng]}
-                      icon={createUnitIcon(unit.resourceCode, unit.status)}
+                      key={`dash-sim-${d.id}`}
+                      position={[d.currentLat, d.currentLng]}
+                      icon={createVehicleMarkerIcon(d)}
                     >
+                      <Popup>
+                        <div className="min-w-[200px] space-y-1 text-xs">
+                          <p className="font-bold text-slate-900">
+                            {d.unitCode} · {d.vehicleStatus}
+                          </p>
+                          <p className="text-slate-700">{d.resourceType}</p>
+                          <p className="font-semibold text-slate-800">
+                            Assigned: {d.incidentCode} → {d.incidentLocation}
+                          </p>
+                          <p className="font-semibold text-blue-700">
+                            Simulated ETA: {d.simulatedEtaMinutes} min ({d.progressPct}%)
+                          </p>
+                          <p className="text-[10px] font-bold text-amber-700">
+                            SIMULATED MOVEMENT — DEMO MODE
+                          </p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  ))}
+
+                {showTeams &&
+                  ambientPatrols.map((p) => (
+                    <Marker
+                      key={`dash-patrol-${p.id}`}
+                      position={[p.currentLat, p.currentLng]}
+                      icon={createVehicleMarkerIcon(p)}
+                    >
+                      <Popup>
+                        <div className="min-w-[190px] space-y-1 text-xs">
+                          <p className="font-bold text-slate-900">
+                            {p.unitCode} · PATROL / STANDBY
+                          </p>
+                          <p className="text-slate-700">{p.resourceType}</p>
+                          <p className="text-slate-600">Base: {p.stationName}</p>
+                          <p className="text-[10px] font-bold text-amber-700">
+                            AMBIENT PATROL — DEMO SHOW
+                          </p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  ))}
+
+                {showTeams &&
+                  resources
+                    .filter((u) => !simDispatchResourceIds.has(u.id))
+                    .map((unit) => (
+                      <Marker
+                        key={unit.id}
+                        position={[unit.lat, unit.lng]}
+                        icon={createUnitIcon(unit.resourceCode, unit.status)}
+                      >
                       <Popup>
                         <div className="text-xs">
                           <p className="font-bold text-blue-700">
@@ -449,6 +530,9 @@ export default function CommandDashboardView({
           )}
         </section>
 
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
+
         {/* Live Incident Feed */}
         <section className={`${glassCard} flex flex-col p-4 lg:col-span-4`}>
           <div className="mb-3 flex items-center justify-between gap-2">
@@ -528,6 +612,9 @@ export default function CommandDashboardView({
             })}
           </div>
         </section>
+
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
       </div>
 
       {/* Row 3: Response Metrics Donut | Incident Trends Area Chart | Resource Status */}
@@ -602,6 +689,9 @@ export default function CommandDashboardView({
           </div>
         </section>
 
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
+
         <section className={`${glassCard} p-4`}>
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
@@ -640,6 +730,9 @@ export default function CommandDashboardView({
           </div>
         </section>
 
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
+
         <section className={`${glassCard} p-4`}>
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
@@ -675,6 +768,9 @@ export default function CommandDashboardView({
             ))}
           </div>
         </section>
+
+      {/* Row 1.5: Simulated Live Dispatch Demo Control Panel */}
+      <DemoControlPanel compact />
       </div>
     </div>
   );

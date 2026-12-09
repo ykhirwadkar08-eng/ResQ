@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
 import DarkTileLayer from './DarkTileLayer';
+import { FlashlightSurface } from './MotionPrimitives';
 import {
   haversineDistanceKm,
   PUNE_CENTER,
@@ -536,7 +537,8 @@ export default function CitizenPortal({ language = 'en' }) {
     <div className="space-y-6">
       {/* Dismissible 3-Step Quick Guide */}
       {showGuide && (
-        <div
+        <FlashlightSurface
+          isLiteMode={isLiteMode}
           className={
             isLiteMode
               ? 'flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-white bg-black px-4 py-3 text-xs'
@@ -567,7 +569,7 @@ export default function CitizenPortal({ language = 'en' }) {
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
+        </FlashlightSurface>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -737,6 +739,135 @@ export default function CitizenPortal({ language = 'en' }) {
               placeholder="e.g., Transformer fire near Karve Road"
               className={inputClass}
             />
+          </div>
+
+          {/* Gemini AI Voice-to-SOS Recorder */}
+          <div
+            className={
+              isLiteMode
+                ? 'rounded-lg border-2 border-white bg-black p-3.5'
+                : 'rounded-xl border border-indigo-500/35 bg-slate-950/80 p-4 shadow-inner'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                    aiVoiceStatus === 'recording'
+                      ? 'animate-pulse border-rose-500 bg-rose-500/20 text-rose-400'
+                      : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+                  }`}
+                >
+                  <Mic className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    Describe Emergency with AI
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {aiVoiceStatus === 'idle' && 'Tap to describe your emergency'}
+                    {aiVoiceStatus === 'recording' &&
+                      `Listening... Describe what happened. (${String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:${String(recordingSeconds % 60).padStart(2, '0')})`}
+                    {aiVoiceStatus === 'review' && 'Review your recording, then analyze with Gemini AI.'}
+                    {aiVoiceStatus === 'processing' && 'AI is analysing your emergency...'}
+                    {aiVoiceStatus === 'success' && 'Incident details extracted successfully.'}
+                    {aiVoiceStatus === 'error' &&
+                      'Unable to process audio. Please try again or fill the form manually.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(aiVoiceStatus === 'idle' || aiVoiceStatus === 'success' || aiVoiceStatus === 'error') && (
+                  <button
+                    type="button"
+                    onClick={handleStartAiRecording}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    {aiVoiceStatus === 'idle' ? 'Record SOS' : 'Record Again'}
+                  </button>
+                )}
+
+                {aiVoiceStatus === 'recording' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStopAiRecording}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelAiRecording}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {aiVoiceStatus === 'review' && recordedAudioUrl && (
+              <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-3">
+                <audio controls src={recordedAudioUrl} className="h-9 w-full" />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeRecordedAudio}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 px-3.5 py-1.5 text-xs font-bold text-white hover:from-indigo-500 hover:to-cyan-500"
+                  >
+                    Analyze with Gemini AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelAiRecording}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {aiVoiceStatus === 'processing' && (
+              <p className="mt-2 text-xs font-medium text-cyan-300 animate-pulse">
+                Gemini AI is analysing your emergency...
+              </p>
+            )}
+
+            {aiVoiceStatus === 'error' && aiVoiceError && (
+              <p className="mt-2 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+                {aiVoiceError}
+              </p>
+            )}
+
+            {aiVoiceStatus === 'success' && (
+              <div className="mt-2.5 space-y-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                <p className="font-semibold">
+                  {aiMissingFields.length > 0
+                    ? 'AI extracted most of your incident details. Please confirm the missing information.'
+                    : 'All key fields populated. Review and click Broadcast Emergency SOS when ready.'}
+                </p>
+                {aiLocationSuggestion && (
+                  <p className="text-amber-200">
+                    Extracted location mention: <strong>{aiLocationSuggestion}</strong> — confirm or pin exact spot on map.
+                  </p>
+                )}
+                {aiExtractedMeta?.transcription && (
+                  <p className="text-slate-300">
+                    Transcript: &ldquo;{aiExtractedMeta.transcription}&rdquo;
+                  </p>
+                )}
+                {aiMissingFields.length > 0 && (
+                  <p className="text-amber-300">
+                    Needs confirmation: {aiMissingFields.join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Description */}

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { logActivity } from '../repositories/crisisRepo.js';
 import { syncIncidentRequirements, withTransaction } from './resourceService.js';
+import { resumeSimulation } from './dispatchSimulationEngine.js';
 
 /**
  * Sets up the controlled Phase 2 S.H.I.E.L.D. Simulation Mode scenario:
@@ -16,6 +17,9 @@ export function resetSimulationScenario(db, user) {
 
     // Release all active assignments and remove previous simulated INC-204 if present
     db.prepare("UPDATE resource_assignments SET assignment_status = 'Released', released_at = ? WHERE assignment_status != 'Released'").run(now);
+    db.prepare('DELETE FROM vehicle_dispatches').run();
+    db.prepare('UPDATE resources SET lat = COALESCE(base_lat, lat), lng = COALESCE(base_lng, lng)').run();
+    resumeSimulation();
     db.prepare("DELETE FROM incidents WHERE incident_code = 'INC-204'").run();
     db.prepare("DELETE FROM resource_requirements").run();
 

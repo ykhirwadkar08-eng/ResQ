@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
 import DarkTileLayer from './DarkTileLayer';
+import { SilkPageBackdrop } from './MotionPrimitives';
 import {
   createIncidentIcon,
   createUnitIcon,
@@ -267,7 +268,8 @@ export default function OverviewDashboard({ searchQuery = '', onNavigate, disast
     circumference - (metricsSummary.ratePct / 100) * circumference;
 
   return (
-    <div className="space-y-5">
+    <div className="relative space-y-5">
+      <SilkPageBackdrop isLiteMode={isLiteMode} />
       {/* 1. Top 4 Gradient KPI Stat Cards */}
       <section
         aria-label="Key emergency telemetry"

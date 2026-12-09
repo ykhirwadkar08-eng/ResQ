@@ -1,11 +1,12 @@
-import { Clock, FileText, MapPin, PlusCircle } from 'lucide-react';
+import { Clock, FileText, MapPin, Navigation, PlusCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCrisis } from '../../context/CrisisContext';
 import ThreatBadge, { getEffectiveThreat } from '../common/ThreatBadge';
 
 export default function MyReportsView({ onReportNow, onTrack }) {
-  const { myReports } = useCrisis();
+  const { myReports, simulationState } = useCrisis();
   const { isAuthenticated, user } = useAuth();
+  const allMyDispatches = simulationState?.dispatches || [];
 
   return (
     <div className="space-y-5">
@@ -89,6 +90,52 @@ export default function MyReportsView({ onReportNow, onTrack }) {
                     {new Date(inc.createdAt).toLocaleString()}
                   </span>
                 </div>
+
+                {/* Responding Vehicles (Simulated Live Tracking for Citizen's Own Incident) */}
+                {(() => {
+                  const incDispatches = allMyDispatches.filter((d) => d.incidentId === inc.id);
+                  if (incDispatches.length === 0) return null;
+                  return (
+                    <div className="mt-3 rounded-xl border border-sky-500/30 bg-sky-950/25 p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-300">
+                          <Navigation className="h-3.5 w-3.5" />
+                          Assigned Emergency Vehicles ({incDispatches.length})
+                        </span>
+                        <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                          SIMULATED MOVEMENT — DEMO MODE
+                        </span>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {incDispatches.map((d) => (
+                          <div
+                            key={d.id}
+                            className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-white">
+                                {d.unitCode} · {d.resourceType}
+                              </span>
+                              <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-bold text-blue-300">
+                                {d.vehicleStatus}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-300">
+                              Simulated ETA: {d.simulatedEtaMinutes} min · {d.progressPct}% ({d.remainingDistanceKm} /{' '}
+                              {d.totalDistanceKm} km)
+                            </p>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
+                                style={{ width: `${d.progressPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Response Timeline */}
                 <div className="mt-3 flex flex-wrap gap-2">

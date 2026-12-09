@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Circle, MapContainer, Marker, Popup } from 'react-leaflet';
+import { useMemo, useState } from 'react';
+import { Circle, MapContainer, Marker, Polyline, Popup } from 'react-leaflet';
 import { Crosshair, Layers } from 'lucide-react';
 import { useCrisis } from '../../context/CrisisContext';
 import {
@@ -7,17 +7,29 @@ import {
   createShelterIcon,
   createUnitIcon,
   createUserLocationIcon,
+  createVehicleMarkerIcon,
   PUNE_CENTER,
 } from '../../utils/mapHelpers';
 import DarkTileLayer from '../DarkTileLayer';
 import ThreatBadge, { getEffectiveThreat } from '../common/ThreatBadge';
 
 export default function CitizenCrisisMap({ userLocation, onUserLocation, onTrackIncident }) {
-  const { incidents, resources, shelters, hazardZones, isLiteMode } = useCrisis();
+  const { incidents, myReports, resources, shelters, hazardZones, simulationState, isLiteMode } =
+    useCrisis();
   const [showUnits, setShowUnits] = useState(true);
   const [showShelters, setShowShelters] = useState(true);
   const [showZones, setShowZones] = useState(true);
   const [geoMsg, setGeoMsg] = useState('');
+
+  const myIncidentIdSet = useMemo(() => new Set(myReports.map((r) => r.id)), [myReports]);
+  const myDispatches = useMemo(
+    () => (simulationState?.dispatches || []).filter((d) => myIncidentIdSet.has(d.incidentId)),
+    [simulationState?.dispatches, myIncidentIdSet],
+  );
+  const myDispatchResourceIds = useMemo(
+    () => new Set(myDispatches.map((d) => d.resourceId)),
+    [myDispatches],
+  );
 
   const activeIncidents = incidents.filter(
     (inc) => inc.status !== 'RESOLVED' && inc.status !== 'REJECTED',
@@ -212,13 +224,56 @@ export default function CitizenCrisisMap({ userLocation, onUserLocation, onTrack
               );
             })}
 
+            {myDispatches.map((d) =>
+              Array.isArray(d.routeCoords) && d.routeCoords.length >= 2 ? (
+                <Polyline
+                  key={`cit-route-${d.id}`}
+                  positions={d.routeCoords}
+                  pathOptions={{
+                    color: d.vehicleRole === 'FIRE_ENGINE' ? '#ef4444' : '#38bdf8',
+                    weight: 3.5,
+                    opacity: 0.9,
+                  }}
+                />
+              ) : null,
+            )}
+
+            {myDispatches.map((d) => (
+              <Marker
+                key={`cit-veh-${d.id}`}
+                position={[d.currentLat, d.currentLng]}
+                icon={createVehicleMarkerIcon(d)}
+              >
+                <Popup>
+                  <div className="min-w-[205px] space-y-1 text-xs">
+                    <p className="font-bold text-slate-900">
+                      Responding to Your Report ({d.incidentCode})
+                    </p>
+                    <p className="font-semibold text-blue-700">
+                      {d.unitCode} · {d.resourceType}
+                    </p>
+                    <p className="text-slate-700">Dispatch Status: {d.vehicleStatus}</p>
+                    <p className="font-semibold text-emerald-700">
+                      Simulated ETA: {d.simulatedEtaMinutes} min ({d.progressPct}% ·{' '}
+                      {d.remainingDistanceKm} km left)
+                    </p>
+                    <p className="text-[10px] font-bold text-amber-700">
+                      SIMULATED MOVEMENT — DEMO MODE
+                    </p>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+
             {showUnits &&
-              resources.map((unit) => (
-                <Marker
-                  key={unit.id}
-                  position={[unit.lat, unit.lng]}
-                  icon={createUnitIcon(unit.unitCode, unit.status)}
-                >
+              resources
+                .filter((unit) => !myDispatchResourceIds.has(unit.id))
+                .map((unit) => (
+                  <Marker
+                    key={unit.id}
+                    position={[unit.lat, unit.lng]}
+                    icon={createUnitIcon(unit.unitCode, unit.status)}
+                  >
                   <Popup>
                     <div className="text-xs">
                       <p className="font-bold text-blue-700">

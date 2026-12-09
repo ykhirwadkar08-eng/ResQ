@@ -21,6 +21,8 @@ export function getDb(customPath = null) {
   db.exec('PRAGMA journal_mode = WAL;');
   initSchema(db);
   seedIfEmpty(db);
+  seedExpandedFleet(db);
+  db.exec('UPDATE resources SET base_lat = lat, base_lng = lng WHERE base_lat IS NULL OR base_lng IS NULL;');
   if (!customPath) {
     dbInstance = db;
   }
@@ -120,6 +122,8 @@ function initSchema(db) {
       ),
       lat REAL NOT NULL,
       lng REAL NOT NULL,
+      base_lat REAL,
+      base_lng REAL,
       contact TEXT,
       metadata_json TEXT NOT NULL DEFAULT '{}',
       is_demo INTEGER NOT NULL DEFAULT 0,
@@ -242,6 +246,38 @@ function initSchema(db) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS vehicle_dispatches (
+      id TEXT PRIMARY KEY,
+      assignment_id TEXT REFERENCES resource_assignments(id) ON DELETE CASCADE,
+      incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+      resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+      vehicle_status TEXT NOT NULL DEFAULT 'DISPATCHED' CHECK (
+        vehicle_status IN ('DISPATCHED', 'EN_ROUTE', 'ARRIVED', 'ON_SCENE', 'AVAILABLE')
+      ),
+      base_lat REAL NOT NULL,
+      base_lng REAL NOT NULL,
+      current_lat REAL NOT NULL,
+      current_lng REAL NOT NULL,
+      dest_lat REAL NOT NULL,
+      dest_lng REAL NOT NULL,
+      heading_deg REAL NOT NULL DEFAULT 0,
+      route_json TEXT NOT NULL DEFAULT '[]',
+      route_index INTEGER NOT NULL DEFAULT 0,
+      total_distance_km REAL NOT NULL DEFAULT 0,
+      remaining_distance_km REAL NOT NULL DEFAULT 0,
+      avg_speed_kmh REAL NOT NULL DEFAULT 50,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      simulated_eta_seconds INTEGER NOT NULL DEFAULT 0,
+      arrived_ticks INTEGER NOT NULL DEFAULT 0,
+      approaching_logged INTEGER NOT NULL DEFAULT 0,
+      dispatched_at TEXT NOT NULL,
+      en_route_at TEXT,
+      arrived_at TEXT,
+      on_scene_at TEXT,
+      completed_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_incidents_status_created ON incidents(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_incidents_reporter ON incidents(reporter_id);
     CREATE INDEX IF NOT EXISTS idx_incidents_dedupe ON incidents(dedupe_hash, created_at DESC);
@@ -255,6 +291,10 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_resource_req_inc ON resource_requirements(incident_id);
     CREATE INDEX IF NOT EXISTS idx_alerts_created ON emergency_alerts(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_vehicle_dispatches_inc ON vehicle_dispatches(incident_id, vehicle_status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_active_vehicle_dispatch
+      ON vehicle_dispatches(resource_id)
+      WHERE vehicle_status != 'AVAILABLE';
   `);
 
   migrateExistingResourceTables(db);
@@ -338,6 +378,67 @@ function migrateExistingResourceTables(db) {
         WHERE resource_id IS NOT NULL AND assignment_status != 'Released';
       PRAGMA foreign_keys = ON;
     `);
+  }
+
+  const updatedCols = db.prepare('PRAGMA table_info(resources)').all().map((c) => c.name);
+  if (!updatedCols.includes('base_lat')) {
+    db.exec('ALTER TABLE resources ADD COLUMN base_lat REAL;');
+  }
+  if (!updatedCols.includes('base_lng')) {
+    db.exec('ALTER TABLE resources ADD COLUMN base_lng REAL;');
+  }
+  db.exec('UPDATE resources SET base_lat = lat, base_lng = lng WHERE base_lat IS NULL OR base_lng IS NULL;');
+}
+
+function seedExpandedFleet(db) {
+  const now = new Date().toISOString();
+  const insertStmt = db.prepare(`
+    INSERT OR IGNORE INTO resources (
+      id, unit_code, name, category, type, description, quantity, station_name,
+      status, lat, lng, base_lat, base_lng, contact, metadata_json, is_demo, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `);
+
+  const extraFleet = [
+    ['res-11', 'AMB-04', 'Jehangir ALS Ambulance 04', 'Medical Resources', 'Advanced life support ambulances', 'Cardiac & trauma ALS response ambulance', 1, 'Jehangir Hospital EMS Base', 'Available', 18.5289, 73.8768, '+91 20 6681 9999', { vehicleCode: 'MH-12-EM-1004', equipment: 'Ventilator, AED, Oxygen' }],
+    ['res-12', 'AMB-05', 'Sahyadri BLS Ambulance 05', 'Medical Resources', 'Basic life support ambulances', 'Rapid response BLS ambulance', 1, 'Sahyadri Kothrud EMS', 'Available', 18.5095, 73.8165, '+91 20 6721 5000', { vehicleCode: 'MH-12-EM-1005', equipment: 'First-aid, Stretcher, Oxygen' }],
+    ['res-13', 'AMB-06', 'Aundh Rapid Trauma Ambulance 06', 'Medical Resources', 'Advanced life support ambulances', 'North-west sector trauma unit', 1, 'Aundh District Hospital EMS', 'Available', 18.5602, 73.8054, '+91 20 2588 4100', { vehicleCode: 'MH-12-EM-1006', equipment: 'ALS Kit, Defibrillator' }],
+    ['res-14', 'FT-04', 'Yerwada Fire Engine FT-04', 'Fire and Rescue', 'Fire engines', 'High-pressure water & foam fire tender', 1, 'Yerwada Fire Station', 'Available', 18.5529, 73.8797, '101', { vehicleCode: 'MH-12-FR-2004', equipment: '5000L Water Tank, Foam Cannon' }],
+    ['res-15', 'FR-02', 'Swargate Heavy Rescue Unit FR-02', 'Fire and Rescue', 'Rescue vehicles', 'Hydraulic extrication & structural rescue van', 1, 'Swargate Rescue Depot', 'Available', 18.4992, 73.8595, '101', { vehicleCode: 'MH-12-FR-2005', equipment: 'Jaws of Life, Thermal Camera' }],
+    ['res-16', 'FR-03', 'Hinjewadi Technical Rescue FR-03', 'Fire and Rescue', 'Rescue vehicles', 'IT corridor rapid extrication & rescue squad', 1, 'Hinjewadi Fire & Rescue Post', 'Available', 18.5895, 73.7412, '101', { vehicleCode: 'MH-12-FR-2006', equipment: 'Rope Rescue, Breathing Apparatus' }],
+    ['res-17', 'POL-02', 'Deccan Interceptor Patrol POL-02', 'Police and Security', 'Police response vehicles', 'Rapid traffic & perimeter control cruiser', 1, 'Deccan Police Chowky', 'Available', 18.5175, 73.8412, '112', { vehicleCode: 'MH-12-PC-402', equipment: 'Perimeter Cones, Comms Relay' }],
+    ['res-18', 'POL-03', 'Baner Highway Patrol POL-03', 'Police and Security', 'Patrol units', 'Expressway & junction safety patrol', 1, 'Baner Traffic Post', 'Available', 18.5612, 73.7885, '112', { vehicleCode: 'MH-12-PC-403', equipment: 'Diversion Kit, First-Aid' }],
+    ['res-19', 'NDRF-03', 'Kondhwa Disaster Response Van NDRF-03', 'Disaster Response', 'Disaster response vehicles', 'Multi-hazard flood & debris clearance unit', 1, 'Kondhwa Relief Base', 'Available', 18.4694, 73.8891, '1078', { vehicleCode: 'NDRF-VAN-03', equipment: 'Dewatering Pump, Floodlights' }],
+  ];
+
+  for (const r of extraFleet) {
+    insertStmt.run(
+      r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+      r[9], r[10], r[9], r[10], r[11], JSON.stringify(r[12]), now, now,
+    );
+  }
+
+  // 12 Reserved resources held specifically for extreme emergencies
+  const extremeReserveFleet = [
+    ['res-20', 'AMB-R01', 'Extreme Reserve ALS Ambulance R01', 'Medical Resources', 'Advanced life support ambulances', 'Mass-casualty ALS reserve unit', 1, 'Pune Central Emergency Reserve', 'Reserved', 18.5236, 73.8482, '+91 20 2550 9001', { vehicleCode: 'MH-12-ER-101', reserveTier: 'Extreme Emergency' }],
+    ['res-21', 'AMB-R02', 'Extreme Reserve ALS Ambulance R02', 'Medical Resources', 'Advanced life support ambulances', 'ICU-equipped reserve ambulance', 1, 'Kothrud Emergency Reserve Depot', 'Reserved', 18.5041, 73.8112, '+91 20 2550 9002', { vehicleCode: 'MH-12-ER-102', reserveTier: 'Extreme Emergency' }],
+    ['res-22', 'AMB-R03', 'Extreme Reserve Trauma Ambulance R03', 'Medical Resources', 'Basic life support ambulances', 'High-capacity trauma transport reserve', 1, 'Hadapsar Emergency Reserve', 'Reserved', 18.5112, 73.9218, '+91 20 2550 9003', { vehicleCode: 'MH-12-ER-103', reserveTier: 'Extreme Emergency' }],
+    ['res-23', 'AMB-R04', 'Extreme Reserve Medevac Unit R04', 'Medical Resources', 'Medical response vehicles', 'Disaster triage & mobile medical reserve', 1, 'Viman Nagar Reserve Hub', 'Reserved', 18.5655, 73.9112, '+91 20 2550 9004', { vehicleCode: 'MH-12-ER-104', reserveTier: 'Extreme Emergency' }],
+    ['res-24', 'FT-R01', 'Extreme Reserve Heavy Fire Tender R01', 'Fire and Rescue', 'Fire engines', 'High-volume foam & industrial fire reserve', 1, 'Bhosari Industrial Fire Reserve', 'Reserved', 18.6254, 73.8492, '101', { vehicleCode: 'MH-12-ER-201', reserveTier: 'Extreme Emergency' }],
+    ['res-25', 'FT-R02', 'Extreme Reserve Aerial Ladder FT-R02', 'Fire and Rescue', 'Fire engines', 'High-rise 54m hydraulic ladder reserve', 1, 'Shivajinagar Central Fire Reserve', 'Reserved', 18.5322, 73.8519, '101', { vehicleCode: 'MH-12-ER-202', reserveTier: 'Extreme Emergency' }],
+    ['res-26', 'FT-R03', 'Extreme Reserve Hazmat Tender FT-R03', 'Fire and Rescue', 'Fire response vehicles', 'Chemical & hazardous materials reserve unit', 1, 'Hinjewadi Phase 3 Fire Reserve', 'Reserved', 18.5872, 73.7365, '101', { vehicleCode: 'MH-12-ER-203', reserveTier: 'Extreme Emergency' }],
+    ['res-27', 'FR-R01', 'Extreme Reserve Collapse Rescue FR-R01', 'Fire and Rescue', 'Rescue vehicles', 'Urban structural collapse & heavy lifting reserve', 1, 'Swargate Heavy Rescue Reserve', 'Reserved', 18.4975, 73.8615, '101', { vehicleCode: 'MH-12-ER-301', reserveTier: 'Extreme Emergency' }],
+    ['res-28', 'FR-R02', 'Extreme Reserve Swiftwater Rescue FR-R02', 'Fire and Rescue', 'Rescue vehicles', 'Severe flood & dam-breach rescue reserve', 1, 'Sangamwadi Flood Reserve', 'Reserved', 18.5345, 73.8675, '101', { vehicleCode: 'MH-12-ER-302', reserveTier: 'Extreme Emergency' }],
+    ['res-29', 'POL-R01', 'Extreme Reserve Command Escort POL-R01', 'Police and Security', 'Police response vehicles', 'Mass-evacuation corridor & security reserve', 1, 'Pune Police HQ Reserve', 'Reserved', 18.5265, 73.8545, '112', { vehicleCode: 'MH-12-ER-401', reserveTier: 'Extreme Emergency' }],
+    ['res-30', 'POL-R02', 'Extreme Reserve Traffic Unit POL-R02', 'Police and Security', 'Traffic management units', 'Highway blockade & emergency lane reserve', 1, 'Yerwada Traffic Reserve', 'Reserved', 18.5502, 73.8825, '112', { vehicleCode: 'MH-12-ER-402', reserveTier: 'Extreme Emergency' }],
+    ['res-31', 'NDRF-R01', 'Extreme Reserve NDRF Mobile Command R01', 'Disaster Response', 'Disaster response vehicles', 'Satellite comms & extreme disaster command van', 1, 'NDRF Pune Sector Reserve', 'Reserved', 18.5442, 73.8195, '1078', { vehicleCode: 'NDRF-ER-501', reserveTier: 'Extreme Emergency' }],
+  ];
+
+  for (const r of extremeReserveFleet) {
+    insertStmt.run(
+      r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+      r[9], r[10], r[9], r[10], r[11], JSON.stringify(r[12]), now, now,
+    );
   }
 }
 
