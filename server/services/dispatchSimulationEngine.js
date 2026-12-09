@@ -1024,8 +1024,13 @@ export async function createDemoIncidentAndAutoDispatch(db, categoryKey, user) {
 
   const now = new Date().toISOString();
   const id = `inc-${crypto.randomUUID().slice(0, 8)}`;
-  const countRow = db.prepare('SELECT COUNT(*) AS count FROM incidents').get();
-  const incidentCode = `INC-${101 + Number(countRow?.count || 0)}`;
+  const existingCodes = db.prepare('SELECT incident_code FROM incidents').all();
+  const maxCode = existingCodes.reduce((max, row) => {
+    const num = Number.parseInt(String(row.incident_code).replace(/\D/g, ''), 10);
+    return Number.isNaN(num) ? max : Math.max(max, num);
+  }, 100);
+  const incidentCode = `INC-${maxCode + 1}`;
+  const countRow = { count: existingCodes.length };
 
   // Slight deterministic jitter so repeated demos in the same category don't overlap identically
   const offset = ((Number(countRow?.count || 0) % 5) - 2) * 0.0022;
