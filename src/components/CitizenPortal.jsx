@@ -1,13 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Polyline, Popup, useMapEvents } from 'react-leaflet';
+import { Circle, MapContainer, Marker, Polyline, Popup, Tooltip, useMapEvents } from 'react-leaflet';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Copy,
   Flame,
   HeartPulse,
   MapPin,
+  MessageCircle,
+  Mic,
+  MicOff,
   Navigation,
   Phone,
   Radio,
@@ -106,6 +110,60 @@ const PRESET_CHIPS = [
 ];
 
 const STATUS_STEPS = ['Reported', 'Verified', 'Dispatched', 'Resolved'];
+
+const CITIZEN_TRANSLATIONS = {
+  en: {
+    sosHeading: 'Emergency SOS Report',
+    sosSubheading: 'Direct dispatch to Pune Command & nearby units',
+    incidentTypeLabel: 'Incident Type',
+    situationLabel: 'Situation Details',
+    speakSos: '🎙️ Speak SOS',
+    listening: 'Listening...',
+    broadcastSos: 'Broadcast Emergency SOS',
+    safePathHeading: 'Safe Path Guidance',
+    whatsappSafe: "Share 'I'm Safe' via WhatsApp",
+    types: {
+      Fire: 'Fire',
+      Flood: 'Flood',
+      Medical: 'Medical',
+      Accident: 'Accident',
+    },
+  },
+  mr: {
+    sosHeading: 'आणीबाणी SOS तक्रार',
+    sosSubheading: 'पुणे कमांड आणि जवळच्या पथकांना थेट संदेश',
+    incidentTypeLabel: 'घटनेचा प्रकार',
+    situationLabel: 'परिस्थितीचा तपशील',
+    speakSos: '🎙️ बोलून SOS नोंदवा',
+    listening: 'ऐकत आहे...',
+    broadcastSos: 'आणीबाणी SOS पाठवा',
+    safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
+    whatsappSafe: "WhatsApp वर 'मी सुरक्षित आहे' शेअर करा",
+    types: {
+      Fire: 'आग',
+      Flood: 'पूर',
+      Medical: 'वैद्यकीय',
+      Accident: 'अपघात',
+    },
+  },
+  hi: {
+    sosHeading: 'आपातकालीन SOS रिपोर्ट',
+    sosSubheading: 'पुणे कमांड और नजदीकी टीमों को सीधा संदेश',
+    incidentTypeLabel: 'घटना का प्रकार',
+    situationLabel: 'स्थिति का विवरण',
+    speakSos: '🎙️ बोलकर SOS दर्ज करें',
+    listening: 'सुन रहा है...',
+    broadcastSos: 'आपातकालीन SOS भेजें',
+    safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
+    whatsappSafe: "WhatsApp पर 'मैं सुरक्षित हूँ' शेयर करें",
+    types: {
+      Fire: 'आग',
+      Flood: 'बाढ़',
+      Medical: 'चिकित्सा',
+      Accident: 'दुर्घटना',
+    },
+  },
+};
 
 function compressImageToDataUrl(file, maxWidth = 600) {
   return new Promise((resolve, reject) => {
@@ -294,7 +352,8 @@ function MapClickSelector({ onSelectCoordinates }) {
   return null;
 }
 
-export default function CitizenPortal() {
+export default function CitizenPortal({ language = 'en' }) {
+  const t = CITIZEN_TRANSLATIONS[language] || CITIZEN_TRANSLATIONS.en;
   const { incidents, resources, shelters, isLiteMode, addIncident } = useCrisis();
 
   // SOS Form State
@@ -317,6 +376,40 @@ export default function CitizenPortal() {
   const [trackedIncidentId, setTrackedIncidentId] = useState(() => incidents[0]?.id || '');
   const [trackerSearch, setTrackerSearch] = useState('');
   const [showGuide, setShowGuide] = useState(true);
+  const [isListening, setIsListening] = useState(false);
+  const [smsCopied, setSmsCopied] = useState(false);
+
+  const handleSpeakSos = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      window.alert(
+        'Voice-to-SOS is not supported in this browser. Please type your emergency details.',
+      );
+      return;
+    }
+    const recognition = new SpeechRecognition();
+    recognition.lang =
+      language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    setIsListening(true);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+      setIsListening(false);
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+    recognition.start();
+  };
 
   const activeIncidents = useMemo(
     () => incidents.filter((inc) => inc.status !== 'Resolved'),
@@ -517,10 +610,10 @@ export default function CitizenPortal() {
             </div>
             <div>
               <h1 className="text-base font-bold text-white sm:text-lg">
-                Emergency SOS Report
+                {t.sosHeading}
               </h1>
               <p className="text-xs text-slate-400">
-                Direct dispatch to Pune Command &amp; nearby units
+                {t.sosSubheading}
               </p>
             </div>
           </div>
@@ -583,7 +676,7 @@ export default function CitizenPortal() {
           {/* Incident Type Selector */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Incident Type
+              {t.incidentTypeLabel}
             </label>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {INCIDENT_TYPES.map((item) => {
@@ -605,7 +698,7 @@ export default function CitizenPortal() {
                     }`}
                   >
                     <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
+                    <span>{t.types[item.id] || item.label}</span>
                   </button>
                 );
               })}
@@ -665,12 +758,30 @@ export default function CitizenPortal() {
 
           {/* Description */}
           <div>
-            <label
-              htmlFor="incident-desc"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400"
-            >
-              Situation Details
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="incident-desc"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
+              >
+                {t.situationLabel}
+              </label>
+              <button
+                type="button"
+                onClick={handleSpeakSos}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  isListening
+                    ? 'animate-pulse border-rose-500 bg-rose-500/20 text-rose-300'
+                    : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300 hover:border-indigo-400 hover:bg-indigo-500/25'
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" />
+                )}
+                <span>{isListening ? t.listening : t.speakSos}</span>
+              </button>
+            </div>
             <textarea
               id="incident-desc"
               rows={3}
@@ -772,8 +883,55 @@ export default function CitizenPortal() {
             }
           >
             <Send className="h-4 w-4" />
-            <span>Broadcast Emergency SOS</span>
+            <span>{t.broadcastSos}</span>
           </button>
+
+          {/* Zero-Data SMS Fallback in Lite Mode */}
+          {isLiteMode && (
+            <div className="rounded-lg border-2 border-amber-400 bg-black p-3.5 text-xs">
+              <p className="font-bold uppercase tracking-wider text-amber-300">
+                Zero-Data SMS Fallback
+              </p>
+              <p className="mt-1 text-slate-300">
+                No internet? Send this compact emergency code via SMS to 112:
+              </p>
+              {(() => {
+                const selectedZone = PUNE_ZONES.find((z) => z.id === zoneId);
+                const zoneShort = selectedZone
+                  ? selectedZone.label.split(',')[0].trim()
+                  : 'Pune';
+                const smsPayload = `AEGIS#${type.toUpperCase()}#${priority.toUpperCase()}#${lat.toFixed(4)},${lng.toFixed(4)}#${zoneShort}`;
+                return (
+                  <div className="mt-2 space-y-2">
+                    <code className="block break-all rounded border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-[11px] text-amber-200">
+                      {smsPayload}
+                    </code>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(smsPayload);
+                          setSmsCopied(true);
+                          setTimeout(() => setSmsCopied(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded border border-white px-2.5 py-1.5 font-semibold text-white hover:bg-white hover:text-black"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {smsCopied ? 'Copied!' : 'Copy SMS Code'}
+                      </button>
+                      <a
+                        href={`sms:112?body=${encodeURIComponent(smsPayload)}`}
+                        className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-400 px-2.5 py-1.5 font-bold text-black hover:bg-amber-300"
+                      >
+                        <Phone className="h-3.5 w-3.5" />
+                        Send SMS to 112
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </form>
       </section>
 
@@ -855,6 +1013,40 @@ export default function CitizenPortal() {
               >
                 <DarkTileLayer />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
+
+                {/* Live Hazard Danger Radius Rings */}
+                {incidents
+                  .filter(
+                    (inc) =>
+                      inc.status !== 'Resolved' &&
+                      (inc.priority === 'Critical' || inc.priority === 'High'),
+                  )
+                  .map((inc) => {
+                    const radius = inc.priority === 'Critical' ? 450 : 250;
+                    const color =
+                      inc.type === 'Fire'
+                        ? '#ef4444'
+                        : inc.type === 'Flood'
+                          ? '#3b82f6'
+                          : inc.type === 'Accident'
+                            ? '#f59e0b'
+                            : '#ef4444';
+                    return (
+                      <Circle
+                        key={`hazard-ring-${inc.id}`}
+                        center={[inc.lat, inc.lng]}
+                        radius={radius}
+                        pathOptions={{
+                          color,
+                          fillColor: color,
+                          fillOpacity: 0.16,
+                          weight: 1.5,
+                        }}
+                      >
+                        <Tooltip sticky>Active Hazard Zone — Keep Clear</Tooltip>
+                      </Circle>
+                    );
+                  })}
 
                 {/* Dispatched Unit -> Target Incident Route Polylines */}
                 {resources
@@ -1290,7 +1482,7 @@ export default function CitizenPortal() {
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
                     <span className="inline-flex items-center gap-1.5">
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      Safe Path Guidance
+                      {t.safePathHeading}
                     </span>
                     {safeCorridor && (
                       <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
@@ -1334,6 +1526,17 @@ export default function CitizenPortal() {
                         <Phone className="h-3 w-3 text-emerald-400" />
                         {nearestShelter.contact}
                       </p>
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `I am safe. Heading to ${nearestShelter.name} via AegisResponse Safe Path. Location: https://maps.google.com/?q=${lat.toFixed(4)},${lng.toFixed(4)}`,
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition-colors hover:bg-emerald-500"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        {t.whatsappSafe}
+                      </a>
                     </div>
                   ) : (
                     <p className="mt-2 text-xs text-red-400">
