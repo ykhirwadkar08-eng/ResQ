@@ -47,6 +47,21 @@ body {
   font-family: inherit;
 }
 
+/* Deep midnight-blue tactical basemap filter on OpenStreetMap tiles */
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(98%) saturate(135%);
+}
+
+.leaflet-control-attribution {
+  background: rgba(6, 13, 31, 0.75) !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #60a5fa !important;
+}
+
 .aegis-div-icon {
   background: transparent;
   border: none;

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMapEvents } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, Popup, useMapEvents } from 'react-leaflet';
 import {
   AlertTriangle,
   Camera,
@@ -20,8 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
-
-const PUNE_CENTER = [18.5204, 73.8567];
+import DarkTileLayer from './DarkTileLayer';
+import {
+  haversineDistanceKm,
+  PUNE_CENTER,
+} from '../utils/mapHelpers';
 
 const PUNE_ZONES = [
   { id: 'kothrud', label: 'Kothrud, Pune', lat: 18.5074, lng: 73.8077 },
@@ -103,17 +106,6 @@ const PRESET_CHIPS = [
 ];
 
 const STATUS_STEPS = ['Reported', 'Verified', 'Dispatched', 'Resolved'];
-
-function haversineDistanceKm(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 function compressImageToDataUrl(file, maxWidth = 600) {
   return new Promise((resolve, reject) => {
@@ -861,10 +853,7 @@ export default function CitizenPortal() {
                 scrollWheelZoom
                 className="h-full w-full"
               >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
-                  url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                />
+                <DarkTileLayer />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
 
                 {/* Dispatched Unit -> Target Incident Route Polylines */}

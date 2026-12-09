@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Circle, MapContainer, Popup } from 'react-leaflet';
 import {
   Activity,
   AlertTriangle,
@@ -13,6 +14,8 @@ import {
   Waves,
 } from 'lucide-react';
 import { useCrisis } from '../context/CrisisContext';
+import DarkTileLayer from './DarkTileLayer';
+import { PUNE_CENTER, PUNE_ZONE_COORDS } from '../utils/mapHelpers';
 
 const CATEGORIES = [
   { key: 'Fire', label: 'Fire', icon: Flame, barClass: 'bg-red-500', textClass: 'text-red-400' },
@@ -102,22 +105,32 @@ export default function CrisisAnalytics() {
   const zoneRiskList = useMemo(() => {
     const zoneMap = new Map();
     for (const base of BASE_PUNE_ZONES) {
+      const coords = PUNE_ZONE_COORDS[base] || null;
       zoneMap.set(base, {
         zone: base,
         activeCount: 0,
         criticalCount: 0,
         resolvedCount: 0,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
       });
     }
 
     for (const inc of incidents) {
       const zone = normalizeZoneName(inc.location);
+      const fallbackCoords = PUNE_ZONE_COORDS[zone] || null;
       const current = zoneMap.get(zone) || {
         zone,
         activeCount: 0,
         criticalCount: 0,
         resolvedCount: 0,
+        lat: inc.lat ?? fallbackCoords?.lat ?? null,
+        lng: inc.lng ?? fallbackCoords?.lng ?? null,
       };
+      if (current.lat === null && typeof inc.lat === 'number') {
+        current.lat = inc.lat;
+        current.lng = inc.lng;
+      }
       if (inc.status === 'Resolved') {
         current.resolvedCount += 1;
       } else {
@@ -368,7 +381,7 @@ export default function CrisisAnalytics() {
           </div>
         </section>
 
-        {/* Zone Risk Heatmap List */}
+        {/* Zone Risk Heatmap List & Map */}
         <section className={cardClass}>
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <div>
@@ -379,6 +392,60 @@ export default function CrisisAnalytics() {
             </div>
             <MapPin className="h-4 w-4 text-red-400" />
           </div>
+
+          {!isLiteMode && (
+            <div className="mt-4 h-[230px] w-full overflow-hidden rounded-lg border border-slate-800">
+              <MapContainer
+                center={PUNE_CENTER}
+                zoom={11}
+                scrollWheelZoom
+                className="h-full w-full"
+              >
+                <DarkTileLayer />
+                {zoneRiskList
+                  .filter((item) => item.lat !== null && item.lng !== null)
+                  .map((item) => {
+                    const color =
+                      item.risk === 'High Risk'
+                        ? '#ef4444'
+                        : item.risk === 'Moderate'
+                          ? '#fbbf24'
+                          : '#10b981';
+                    const radius =
+                      item.risk === 'High Risk'
+                        ? 1700 + item.score * 250
+                        : item.risk === 'Moderate'
+                          ? 1350
+                          : 950;
+                    return (
+                      <Circle
+                        key={item.zone}
+                        center={[item.lat, item.lng]}
+                        radius={radius}
+                        pathOptions={{
+                          color,
+                          fillColor: color,
+                          fillOpacity: item.risk === 'High Risk' ? 0.35 : 0.22,
+                          weight: 1.5,
+                        }}
+                      >
+                        <Popup>
+                          <div className="text-xs">
+                            <p className="font-bold text-slate-900">
+                              {item.zone} · {item.risk}
+                            </p>
+                            <p className="mt-0.5 text-slate-700">
+                              {item.activeCount} active · {item.criticalCount} critical ·{' '}
+                              {item.resolvedCount} resolved
+                            </p>
+                          </div>
+                        </Popup>
+                      </Circle>
+                    );
+                  })}
+              </MapContainer>
+            </div>
+          )}
 
           <div className="mt-4 space-y-2">
             {zoneRiskList.map((item) => {
