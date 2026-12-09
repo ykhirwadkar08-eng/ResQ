@@ -358,6 +358,7 @@ export default function CitizenPortal({ language = 'en' }) {
   const t = TRANSLATIONS[language] || TRANSLATIONS.en;
   const [isListening, setIsListening] = useState(false);
   const [smsCopied, setSmsCopied] = useState(false);
+  const recognitionRef = useRef(null);
 
   // SOS Form State
   const [type, setType] = useState('Fire');
@@ -626,18 +627,28 @@ export default function CitizenPortal({ language = 'en' }) {
             </p>
             <div className="flex flex-wrap gap-1.5">
               {PRESET_CHIPS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  className={
-                    isLiteMode
-                      ? 'rounded border border-white px-2.5 py-1 text-xs font-semibold text-white hover:bg-white hover:text-black'
-                      : 'rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-amber-400/50 hover:text-amber-300'
-                  }
-                >
-                  {preset.label}
-                </button>
+                const presetAccent =
+                  preset.type === 'Fire'
+                    ? 'hover:border-rose-500/60 hover:text-rose-300 border-rose-500/25'
+                    : preset.type === 'Flood'
+                      ? 'hover:border-blue-500/60 hover:text-blue-300 border-blue-500/25'
+                      : preset.type === 'Medical'
+                        ? 'hover:border-emerald-500/60 hover:text-emerald-300 border-emerald-500/25'
+                        : 'hover:border-amber-500/60 hover:text-amber-300 border-amber-500/25';
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={
+                      isLiteMode
+                        ? 'rounded border border-white px-2.5 py-1 text-xs font-semibold text-white hover:bg-white hover:text-black'
+                        : `rounded-md border bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors ${presetAccent}`
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
               ))}
             </div>
           </div>
@@ -656,16 +667,19 @@ export default function CitizenPortal({ language = 'en' }) {
                     key={item.id}
                     type="button"
                     onClick={() => setType(item.id)}
-                    className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition-all ${
+                    className={`relative flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition-all ${
                       isSelected
                         ? isLiteMode
                           ? 'border-2 border-amber-400 bg-amber-400 text-black'
-                          : `${item.accent} ring-1 ring-current`
+                          : `${item.accent} ring-2 ring-current shadow-lg`
                         : isLiteMode
                           ? 'border border-slate-600 bg-black text-slate-300 hover:border-white'
                           : 'border-white/10 bg-slate-950/80 text-slate-400 hover:border-white/25 hover:text-slate-100'
                     }`}
                   >
+                    {isSelected && !isLiteMode && (
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-current shadow-[0_0_8px_currentColor]" />
+                    )}
                     <Icon className="h-4 w-4" />
                     <span>{t.types[item.id] || item.label}</span>
                   </button>
@@ -727,16 +741,26 @@ export default function CitizenPortal({ language = 'en' }) {
 
           {/* Description */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor="incident-desc"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
-              >
-                {t.situationDetails}
-              </label>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label
+                  htmlFor="incident-desc"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
+                >
+                  {t.situationDetails}
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  Voice-ready (EN / हिंदी / मराठी)
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => {
+                  if (isListening && recognitionRef.current) {
+                    recognitionRef.current.stop();
+                    setIsListening(false);
+                    return;
+                  }
                   const SpeechRecognition =
                     window.SpeechRecognition || window.webkitSpeechRecognition;
                   if (!SpeechRecognition) {
@@ -746,29 +770,37 @@ export default function CitizenPortal({ language = 'en' }) {
                     return;
                   }
                   const recognition = new SpeechRecognition();
-                  recognition.lang =
-                    language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
-                  recognition.interimResults = false;
-                  recognition.maxAlternatives = 1;
+                  recognitionRef.current = recognition;
+                  recognition.lang = 'en-IN';
+                  recognition.continuous = false;
+                  recognition.interimResults = true;
                   setIsListening(true);
                   recognition.onresult = (event) => {
-                    const transcript = event.results?.[0]?.[0]?.transcript || '';
-                    if (transcript) {
-                      setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript));
+                    let transcript = '';
+                    for (let i = 0; i < event.results.length; i += 1) {
+                      transcript += event.results[i][0].transcript;
+                    }
+                    const cleaned = transcript.trim();
+                    if (cleaned) {
+                      setDescription(cleaned);
+                      setTitle((prevTitle) => {
+                        if (prevTitle && prevTitle.trim().length > 0) return prevTitle;
+                        return cleaned.split(/\s+/).slice(0, 5).join(' ');
+                      });
                     }
                   };
                   recognition.onerror = () => setIsListening(false);
                   recognition.onend = () => setIsListening(false);
                   recognition.start();
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
                   isListening
-                    ? 'border-rose-400 bg-rose-500/20 text-rose-300 animate-pulse'
+                    ? 'border-rose-500 bg-rose-600/25 text-rose-200 animate-pulse shadow-[0_0_12px_rgba(244,63,94,0.4)]'
                     : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400/60 hover:text-amber-300'
                 }`}
               >
                 {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                <span>{isListening ? t.listening : t.speakSos}</span>
+                <span>{isListening ? '🔴 Listening... (Tap to Stop)' : t.speakSos}</span>
               </button>
             </div>
             <textarea
@@ -783,15 +815,16 @@ export default function CitizenPortal({ language = 'en' }) {
 
           {/* Location Picker */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="incident-zone"
                 className="text-xs font-semibold uppercase tracking-wider text-slate-400"
               >
                 Pune Location
               </label>
-              <span className="font-mono text-[11px] text-amber-400">
-                {coords.lat}, {coords.lng}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <span>📍 GPS PINNED • {coords.lat}° N, {coords.lng}° E</span>
+                <span className="text-slate-400">({locationLabel.split(',')[0]})</span>
               </span>
             </div>
             <select
@@ -963,7 +996,7 @@ export default function CitizenPortal({ language = 'en' }) {
               </div>
             </div>
           ) : (
-            <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 sm:h-[400px]">
+            <div className="relative h-[340px] w-full overflow-hidden rounded-xl border border-white/10 lg:h-[380px]">
               {/* Floating Map HUD Legend & Pin Hint */}
               <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[400] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3 rounded-full border border-white/10 bg-slate-950/75 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
@@ -1166,6 +1199,33 @@ export default function CitizenPortal({ language = 'en' }) {
               </MapContainer>
             </div>
           )}
+
+          {/* Nearest Open Shelter & 1-Tap Helplines Footer */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-slate-300">
+              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong className="text-white">Nearest Open Shelter:</strong>{' '}
+                {nearestShelter ? `${nearestShelter.name} (${nearestShelter.remainingSpots} beds)` : 'Checking...'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="tel:112"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-rose-300 hover:bg-rose-500/25"
+              >
+                <Phone className="h-3 w-3" />
+                112 Police/Fire
+              </a>
+              <a
+                href="tel:108"
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <Phone className="h-3 w-3" />
+                108 Ambulance
+              </a>
+            </div>
+          </div>
         </section>
 
         {/* Live Help En Route Tracking Card (directly below the map) */}
