@@ -8,7 +8,7 @@ import {
   Home,
   Menu,
   Play,
-  Presentation,
+  QrCode,
   Radio,
   RotateCcw,
   Search,
@@ -85,12 +85,6 @@ function CommandCenterShell() {
   const [judgeModalOpen, setJudgeModalOpen] = useState(false);
   const demoTimersRef = useRef([]);
 
-  useEffect(() => {
-    return () => {
-      demoTimersRef.current.forEach((id) => clearTimeout(id));
-    };
-  }, []);
-
   const {
     incidents,
     resources,
@@ -109,53 +103,54 @@ function CommandCenterShell() {
     resetDemoData,
   } = useCrisis();
 
+  useEffect(() => {
+    return () => {
+      demoTimersRef.current.forEach((id) => clearTimeout(id));
+    };
+  }, []);
+
   const handleRunLiveScenario = () => {
     demoTimersRef.current.forEach((id) => clearTimeout(id));
     demoTimersRef.current = [];
     setJudgeModalOpen(false);
+    setActiveView('incidents');
 
-    const swargateLat = 18.5018;
-    const swargateLng = 73.8636;
-    const createdId = addIncident({
+    // t=0s: Report Critical Flood in Swargate
+    const created = addIncident({
       type: 'Flood',
       priority: 'Critical',
-      title: 'Swargate Flash Flood & Underpass Submergence',
-      description:
-        'Rapid waterlogging at Swargate bus terminal & underpass. Commuters stranded; immediate rescue boat & pump deployment required.',
       location: 'Swargate, Pune',
-      lat: swargateLat,
-      lng: swargateLng,
+      lat: 18.5018,
+      lng: 73.8636,
+      title: 'Flash Flood at Swargate Transit Hub',
+      description:
+        'Rapid stormwater surge near Swargate bus terminus; commuters stranded on median.',
     });
+    const incidentId = created?.id;
+    if (!incidentId) return;
 
+    // t=3s: Verify incident
     const t1 = setTimeout(() => {
-      updateIncidentStatus(createdId, 'Verified');
+      updateIncidentStatus(incidentId, 'Verified');
     }, 3000);
 
+    // t=6s: Dispatch nearest Rescue Squad (or available unit)
     const t2 = setTimeout(() => {
-      const rescueUnits = resources.filter((r) => r.type === 'Rescue Squad');
-      const pool = rescueUnits.length > 0 ? rescueUnits : resources;
-      const availablePool = pool.filter((r) => r.status === 'Available');
-      const candidates = availablePool.length > 0 ? availablePool : pool;
-      if (candidates.length > 0) {
-        const nearest = [...candidates].sort((a, b) => {
-          const da = Math.hypot(a.lat - swargateLat, a.lng - swargateLng);
-          const db = Math.hypot(b.lat - swargateLat, b.lng - swargateLng);
-          return da - db;
-        })[0];
-        assignResourceToIncident(nearest.id, createdId);
+      const availableUnits = resources.filter((r) => r.status === 'Available');
+      const rescueSquad =
+        availableUnits.find((r) => r.type === 'Rescue Squad') || availableUnits[0];
+      if (rescueSquad) {
+        assignResourceToIncident(rescueSquad.id, incidentId);
       }
     }, 6000);
 
+    // t=12s: Update shelter occupancy
     const t3 = setTimeout(() => {
-      if (shelters.length > 0) {
-        const nearestShelter = [...shelters].sort((a, b) => {
-          const da = Math.hypot(a.lat - swargateLat, a.lng - swargateLng);
-          const db = Math.hypot(b.lat - swargateLat, b.lng - swargateLng);
-          return da - db;
-        })[0];
+      const targetShelter = shelters[0];
+      if (targetShelter) {
         updateShelterOccupancy(
-          nearestShelter.id,
-          (nearestShelter.currentOccupancy || 0) + 18,
+          targetShelter.id,
+          Math.min(targetShelter.totalCapacity, (targetShelter.currentOccupancy || 0) + 18),
         );
       }
     }, 12000);
@@ -394,11 +389,11 @@ function CommandCenterShell() {
                   />
                 </div>
 
-                {/* Vernacular Language Toggle */}
+                {/* Language Toggle Pill */}
                 <div
                   role="group"
                   aria-label="Language selector"
-                  className="hidden items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[11px] font-semibold sm:inline-flex"
+                  className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[11px] font-semibold"
                 >
                   {[
                     { code: 'en', label: 'EN' },
@@ -411,7 +406,7 @@ function CommandCenterShell() {
                       onClick={() => setLanguage(lang.code)}
                       className={`rounded-md px-2 py-1 transition-colors ${
                         language === lang.code
-                          ? 'bg-indigo-600 text-white shadow-sm'
+                          ? 'bg-blue-600 text-white'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -426,7 +421,7 @@ function CommandCenterShell() {
                   title="Open Judge Demo QR & 20-Second Auto-Pilot"
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-semibold text-indigo-300 transition-colors hover:border-indigo-400 hover:bg-indigo-500/25"
                 >
-                  <Presentation className="h-3.5 w-3.5" />
+                  <QrCode className="h-3.5 w-3.5" />
                   <span className="hidden md:inline">Judge Demo</span>
                 </button>
 
@@ -515,64 +510,61 @@ function CommandCenterShell() {
           </main>
         </div>
       </div>
+
       {/* Judge Demo Modal */}
       {judgeModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="judge-demo-title"
+          aria-label="Judge Demo Modal"
         >
           <div className="relative w-full max-w-md rounded-2xl border border-white/15 bg-slate-900/85 p-6 text-slate-100 shadow-2xl backdrop-blur-xl">
             <button
               type="button"
               onClick={() => setJudgeModalOpen(false)}
-              aria-label="Close Judge Demo modal"
-              className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+              aria-label="Close Judge Demo Modal"
+              className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
-                <Presentation className="h-5 w-5" />
+            <div className="mb-4 flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                <QrCode className="h-5 w-5" />
               </div>
               <div>
-                <h2 id="judge-demo-title" className="text-base font-bold text-white">
-                  Judge Demo & Live Auto-Pilot
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Scan to open on mobile or run the 20s scenario
-                </p>
+                <h2 className="text-base font-bold text-white">Judge Demo & Live Auto-Pilot</h2>
+                <p className="text-xs text-slate-400">Scan to open AegisResponse on mobile</p>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-col items-center rounded-xl border border-white/10 bg-slate-950/60 p-4">
-              <div className="rounded-xl bg-white p-2.5 shadow-lg">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(window.location.href)}`}
-                  alt="QR code to open AegisResponse on mobile"
-                  width={180}
-                  height={180}
-                  className="h-[180px] w-[180px]"
-                />
-              </div>
-              <p className="mt-2.5 text-center text-[11px] text-slate-400">
-                Point your phone camera to open AegisResponse
+            <div className="mb-5 flex flex-col items-center rounded-xl border border-white/10 bg-slate-950/70 p-4">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
+                  typeof window !== 'undefined' ? window.location.href : 'https://aegisresponse.local',
+                )}`}
+                alt="QR code to open AegisResponse on mobile"
+                width={180}
+                height={180}
+                className="rounded-lg bg-white p-2"
+              />
+              <p className="mt-2.5 text-[11px] text-slate-400 text-center break-all">
+                {typeof window !== 'undefined' ? window.location.href : ''}
               </p>
             </div>
 
-            <div className="mt-5 space-y-2.5">
+            <div className="space-y-2.5">
               <button
                 type="button"
                 onClick={handleRunLiveScenario}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:from-indigo-500 hover:to-blue-500"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-rose-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
               >
                 <Play className="h-4 w-4 fill-current" />
-                ▶️ Run 20-Second Live Scenario
+                <span>▶️ Run 20-Second Live Scenario</span>
               </button>
               <p className="text-center text-[11px] text-slate-400">
-                t=0s Critical Flood (Swargate) → t=3s Verified → t=6s Rescue Squad Dispatched → t=12s Shelter Updated
+                Auto-triggers: Swargate Flood (0s) → Verified (3s) → Rescue Dispatch (6s) → Shelter Update (12s)
               </p>
             </div>
           </div>
