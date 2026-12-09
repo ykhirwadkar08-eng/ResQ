@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   BarChart3,
+  Bell,
   Brain,
   Building2,
   ClipboardCheck,
@@ -13,9 +13,11 @@ import {
   Map as MapIcon,
   Menu,
   Radio,
+  Search,
   Send,
   ShieldAlert,
   Truck,
+  User,
   Users,
   UserCheck,
   X,
@@ -55,10 +57,12 @@ const ADMIN_NAV = [
 export default function AdminShell({ onBackToCitizen }) {
   const [activeView, setActiveView] = useState('dashboard');
   const [selectedIncidentId, setSelectedIncidentId] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [disasterMode, setDisasterMode] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const { user, logout } = useAuth();
-  const { metrics, isLiteMode, toggleLiteMode, loading, error } = useCrisis();
+  const { metrics, alerts, isLiteMode, toggleLiteMode, loading, error } = useCrisis();
 
   const currentItem = ADMIN_NAV.find((n) => n.id === activeView) || ADMIN_NAV[0];
 
@@ -77,14 +81,14 @@ export default function AdminShell({ onBackToCitizen }) {
       <div className="overflow-y-auto">
         <div className="flex items-center justify-between px-4 py-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-400/50 bg-blue-600/25 text-blue-300">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-400/50 bg-gradient-to-br from-blue-600/40 to-sky-500/20 text-sky-300 shadow-lg shadow-blue-500/20">
               <ShieldAlert className="h-5 w-5" />
             </span>
             <div>
               <span className="block text-sm font-extrabold tracking-wide text-white">
-                RESQ COMMAND
+                RESQ-AI
               </span>
-              <span className="block text-[10px] text-slate-400">EOC Operations Centre</span>
+              <span className="block text-[10px] text-slate-400">Admin Command Centre</span>
             </div>
           </div>
           <button
@@ -134,6 +138,33 @@ export default function AdminShell({ onBackToCitizen }) {
       </div>
 
       <div className="space-y-2 border-t border-slate-800 p-3">
+        <div className="flex items-center justify-between rounded-xl border border-slate-700/50 bg-slate-900/75 px-3 py-2">
+          <span className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+            <Radio
+              className={`h-4 w-4 ${
+                disasterMode ? 'text-red-400 animate-pulse' : 'text-sky-400'
+              }`}
+            />
+            <span>Disaster Mode</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={disasterMode}
+            aria-label="Toggle Disaster Mode"
+            onClick={() => setDisasterMode((prev) => !prev)}
+            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+              disasterMode ? 'bg-red-500' : 'bg-blue-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                disasterMode ? 'translate-x-4.5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={toggleLiteMode}
@@ -169,7 +200,11 @@ export default function AdminShell({ onBackToCitizen }) {
   );
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,_#11224d_0%,_#060d1f_55%,_#040814_100%)] text-slate-100 antialiased">
+    <div
+      className={`min-h-screen bg-[radial-gradient(ellipse_at_top_right,_#11224d_0%,_#060d1f_55%,_#040814_100%)] text-slate-100 antialiased ${
+        disasterMode ? 'ring-2 ring-inset ring-red-500/50' : ''
+      }`}
+    >
       <div className="flex min-h-screen">
         <aside className="hidden w-64 shrink-0 border-r border-slate-800/80 bg-[#070f24]/95 lg:block">
           <div className="sticky top-0 h-screen">{sidebarBody}</div>
@@ -200,13 +235,24 @@ export default function AdminShell({ onBackToCitizen }) {
                     {currentItem.label}
                   </h1>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                    <Activity className="h-3 w-3 animate-pulse" />
-                    Real-Time Sync
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Live Monitoring
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-slate-300">
+              <div className="flex items-center gap-2.5 text-xs text-slate-300">
+                <div className="relative hidden w-60 md:block lg:w-72">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search incidents, locations, or resources..."
+                    className="w-full rounded-xl border border-slate-700/60 bg-slate-900/75 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
                 {metrics?.criticalIncidents > 0 && (
                   <button
                     type="button"
@@ -217,8 +263,24 @@ export default function AdminShell({ onBackToCitizen }) {
                     {metrics.criticalIncidents} Critical
                   </button>
                 )}
-                <span className="hidden rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] sm:inline">
-                  Role: {user?.role?.toUpperCase()}
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('alerts')}
+                  aria-label="Open Alerts and Broadcasts"
+                  className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-700/60 bg-slate-900/80 text-slate-300 hover:border-blue-500/50 hover:text-white"
+                >
+                  <Bell className="h-4 w-4" />
+                  {alerts.length > 0 && (
+                    <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
+                  )}
+                </button>
+
+                <span
+                  title={`${user?.email} (${user?.role})`}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-blue-400/40 bg-gradient-to-br from-blue-600 to-indigo-700 text-white"
+                >
+                  <User className="h-4 w-4" />
                 </span>
               </div>
             </div>
@@ -241,6 +303,8 @@ export default function AdminShell({ onBackToCitizen }) {
             )}
             {activeView === 'dashboard' && (
               <CommandDashboardView
+                searchQuery={searchQuery}
+                disasterMode={disasterMode}
                 onOpenIncident={handleOpenIncidentDetails}
                 onNavigate={setActiveView}
               />
