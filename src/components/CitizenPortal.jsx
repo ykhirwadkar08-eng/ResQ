@@ -9,7 +9,7 @@ import {
   Flame,
   HeartPulse,
   MapPin,
-  MessageCircle,
+  MessageSquare,
   Mic,
   MicOff,
   Navigation,
@@ -17,6 +17,7 @@ import {
   Radio,
   Search,
   Send,
+  Share2,
   ShieldCheck,
   Siren,
   Truck,
@@ -112,17 +113,17 @@ const PRESET_CHIPS = [
 
 const STATUS_STEPS = ['Reported', 'Verified', 'Dispatched', 'Resolved'];
 
-const CITIZEN_TRANSLATIONS = {
+const TRANSLATIONS = {
   en: {
     sosHeading: 'Emergency SOS Report',
     sosSubheading: 'Direct dispatch to Pune Command & nearby units',
     incidentTypeLabel: 'Incident Type',
-    situationLabel: 'Situation Details',
+    situationDetails: 'Situation Details',
     speakSos: '🎙️ Speak SOS',
     listening: 'Listening...',
     broadcastSos: 'Broadcast Emergency SOS',
+    liveMapHeading: 'Live Pune Crisis Map',
     safePathHeading: 'Safe Path Guidance',
-    whatsappSafe: "Share 'I'm Safe' via WhatsApp",
     types: {
       Fire: 'Fire',
       Flood: 'Flood',
@@ -131,15 +132,15 @@ const CITIZEN_TRANSLATIONS = {
     },
   },
   mr: {
-    sosHeading: 'आणीबाणी SOS तक्रार',
+    sosHeading: 'आपत्कालीन SOS अहवाल',
     sosSubheading: 'पुणे कमांड आणि जवळच्या पथकांना थेट संदेश',
     incidentTypeLabel: 'घटनेचा प्रकार',
-    situationLabel: 'परिस्थितीचा तपशील',
-    speakSos: '🎙️ बोलून SOS नोंदवा',
+    situationDetails: 'घटनेचा तपशील',
+    speakSos: '🎙️ बोला SOS',
     listening: 'ऐकत आहे...',
-    broadcastSos: 'आणीबाणी SOS पाठवा',
+    broadcastSos: 'आपत्कालीन SOS पाठवा',
+    liveMapHeading: 'पुणे लाइव्ह संकट नकाशा',
     safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
-    whatsappSafe: "WhatsApp वर 'मी सुरक्षित आहे' शेअर करा",
     types: {
       Fire: 'आग',
       Flood: 'पूर',
@@ -149,19 +150,19 @@ const CITIZEN_TRANSLATIONS = {
   },
   hi: {
     sosHeading: 'आपातकालीन SOS रिपोर्ट',
-    sosSubheading: 'पुणे कमांड और नजदीकी टीमों को सीधा संदेश',
+    sosSubheading: 'पुणे कमांड और नजदीकी टीमों को सीधा डिस्पैच',
     incidentTypeLabel: 'घटना का प्रकार',
-    situationLabel: 'स्थिति का विवरण',
-    speakSos: '🎙️ बोलकर SOS दर्ज करें',
-    listening: 'सुन रहा है...',
+    situationDetails: 'स्थिति का विवरण',
+    speakSos: '🎙️ बोलें SOS',
+    listening: 'सुन रहे हैं...',
     broadcastSos: 'आपातकालीन SOS भेजें',
+    liveMapHeading: 'पुणे लाइव संकट मानचित्र',
     safePathHeading: 'सुरक्षित मार्ग मार्गदर्शन',
-    whatsappSafe: "WhatsApp पर 'मैं सुरक्षित हूँ' शेयर करें",
     types: {
       Fire: 'आग',
-      Flood: 'बाढ़',
-      Medical: 'चिकित्सा',
-      Accident: 'दुर्घटना',
+      Flood: 'बाढ़ (पूर)',
+      Medical: 'चिकित्सा (वैद्यकीय)',
+      Accident: 'दुर्घटना (अपघात)',
     },
   },
 };
@@ -354,8 +355,11 @@ function MapClickSelector({ onSelectCoordinates }) {
 }
 
 export default function CitizenPortal({ language = 'en' }) {
-  const t = CITIZEN_TRANSLATIONS[language] || CITIZEN_TRANSLATIONS.en;
   const { incidents, resources, shelters, isLiteMode, addIncident } = useCrisis();
+  const t = TRANSLATIONS[language] || TRANSLATIONS.en;
+  const [isListening, setIsListening] = useState(false);
+  const [smsCopied, setSmsCopied] = useState(false);
+  const recognitionRef = useRef(null);
 
   // SOS Form State
   const [type, setType] = useState('Fire');
@@ -377,268 +381,6 @@ export default function CitizenPortal({ language = 'en' }) {
   const [trackedIncidentId, setTrackedIncidentId] = useState(() => incidents[0]?.id || '');
   const [trackerSearch, setTrackerSearch] = useState('');
   const [showGuide, setShowGuide] = useState(true);
-  const [isListening, setIsListening] = useState(false);
-  const [smsCopied, setSmsCopied] = useState(false);
-
-  // Gemini AI Voice-to-SOS Recorder State
-  const [aiVoiceStatus, setAiVoiceStatus] = useState('idle'); // idle | recording | review | processing | success | error
-  const [aiVoiceError, setAiVoiceError] = useState('');
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [recordedAudioUrl, setRecordedAudioUrl] = useState(null);
-  const [recordedBlob, setRecordedBlob] = useState(null);
-  const [aiLocationSuggestion, setAiLocationSuggestion] = useState('');
-  const [aiMissingFields, setAiMissingFields] = useState([]);
-  const [aiExtractedMeta, setAiExtractedMeta] = useState(null);
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
-  const recordingTimerRef = useRef(null);
-  const mediaStreamRef = useRef(null);
-
-  const stopMediaTracks = () => {
-    if (recordingTimerRef.current) {
-      clearInterval(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-    }
-  };
-
-  const handleStartAiRecording = async () => {
-    setAiVoiceError('');
-    setAiMissingFields([]);
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setAiVoiceStatus('error');
-      setAiVoiceError('Audio recording is not supported in this browser. Please fill the form manually.');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      audioChunksRef.current = [];
-
-      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        stopMediaTracks();
-        const blob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
-        if (blob.size < 200) {
-          setAiVoiceStatus('error');
-          setAiVoiceError('Empty audio recorded. Please speak clearly and try again.');
-          return;
-        }
-        if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
-        const url = URL.createObjectURL(blob);
-        setRecordedBlob(blob);
-        setRecordedAudioUrl(url);
-        setAiVoiceStatus('review');
-      };
-
-      recorder.onerror = () => {
-        stopMediaTracks();
-        setAiVoiceStatus('error');
-        setAiVoiceError('Recording interrupted. Please try again or fill the form manually.');
-      };
-
-      mediaRecorderRef.current = recorder;
-      recorder.start(250);
-      setRecordingSeconds(0);
-      setAiVoiceStatus('recording');
-
-      recordingTimerRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => {
-          if (prev >= 59) {
-            recorder.stop();
-            return 60;
-          }
-          return prev + 1;
-        });
-      }, 1000);
-    } catch (err) {
-      stopMediaTracks();
-      setAiVoiceStatus('error');
-      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
-        setAiVoiceError('Microphone permission denied. You can still fill the form manually.');
-      } else if (err?.name === 'NotFoundError') {
-        setAiVoiceError('No microphone detected on this device.');
-      } else {
-        setAiVoiceError('Unable to access microphone. Please try again.');
-      }
-    }
-  };
-
-  const handleStopAiRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-  };
-
-  const handleCancelAiRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.onstop = null;
-      mediaRecorderRef.current.stop();
-    }
-    stopMediaTracks();
-    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
-    setRecordedAudioUrl(null);
-    setRecordedBlob(null);
-    setRecordingSeconds(0);
-    setAiVoiceError('');
-    setAiVoiceStatus('idle');
-  };
-
-  const handleAnalyzeRecordedAudio = async () => {
-    if (!recordedBlob) {
-      setAiVoiceStatus('error');
-      setAiVoiceError('No recorded audio available.');
-      return;
-    }
-
-    setAiVoiceStatus('processing');
-    setAiVoiceError('');
-
-    try {
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const result = String(reader.result || '');
-          const commaIdx = result.indexOf(',');
-          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-        };
-        reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
-        reader.readAsDataURL(recordedBlob);
-      });
-
-      const res = await fetch('/api/analyze-emergency-audio', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          audioBase64: base64,
-          mimeType: recordedBlob.type || 'audio/webm',
-          language,
-        }),
-      });
-
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json?.data) {
-        throw new Error(json?.error || 'Unable to process audio. Please try again or fill the form manually.');
-      }
-
-      const data = json.data;
-      const typeMap = {
-        FIRE: 'Fire',
-        FLOOD: 'Flood',
-        MEDICAL: 'Medical',
-        ACCIDENT: 'Accident',
-      };
-      const priorityMap = {
-        CRITICAL: 'Critical',
-        HIGH: 'High',
-        MEDIUM: 'Moderate',
-        LOW: 'Moderate',
-      };
-
-      const missing = [];
-      if (data.incident_type && typeMap[data.incident_type]) {
-        setType(typeMap[data.incident_type]);
-      } else {
-        missing.push('Incident Type');
-      }
-
-      if (data.suggested_priority && priorityMap[data.suggested_priority]) {
-        setPriority(priorityMap[data.suggested_priority]);
-      }
-
-      if (data.incident_title && data.incident_title.trim().length >= 3) {
-        setTitle(data.incident_title.trim());
-      } else {
-        missing.push('Incident Title');
-      }
-
-      const detailParts = [];
-      if (data.description) detailParts.push(data.description.trim());
-      if (data.people_trapped) detailParts.push('Possible trapped persons reported.');
-      if (Array.isArray(data.hazards) && data.hazards.length > 0) {
-        detailParts.push(`Hazards: ${data.hazards.join(', ')}.`);
-      }
-      if (detailParts.length > 0) {
-        setDescription(detailParts.join(' '));
-      } else {
-        missing.push('Situation Details');
-      }
-
-      if (data.location_text && data.location_text.trim()) {
-        setAiLocationSuggestion(data.location_text.trim());
-        const matchedZone = PUNE_ZONES.find((z) =>
-          z.label.toLowerCase().includes(data.location_text.trim().toLowerCase()),
-        );
-        if (matchedZone) {
-          setZoneId(matchedZone.id);
-          setLocationLabel(matchedZone.label);
-        }
-      } else {
-        missing.push('Location');
-      }
-
-      setAiMissingFields(missing);
-      setAiExtractedMeta(data);
-      setAiVoiceStatus('success');
-    } catch (err) {
-      setAiVoiceStatus('error');
-      setAiVoiceError(
-        err?.message || 'Unable to process audio. Please try again or fill the form manually.',
-      );
-    }
-  };
-
-  const handleSpeakSos = () => {
-    const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      window.alert(
-        'Voice-to-SOS is not supported in this browser. Please type your emergency details.',
-      );
-      return;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang =
-      language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    setIsListening(true);
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-      setIsListening(false);
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-    recognition.start();
-  };
 
   const activeIncidents = useMemo(
     () => incidents.filter((inc) => inc.status !== 'Resolved'),
@@ -886,20 +628,30 @@ export default function CitizenPortal({ language = 'en' }) {
               1-Click Quick Presets
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {PRESET_CHIPS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  className={
-                    isLiteMode
-                      ? 'rounded border border-white px-2.5 py-1 text-xs font-semibold text-white hover:bg-white hover:text-black'
-                      : 'rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-amber-400/50 hover:text-amber-300'
-                  }
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {PRESET_CHIPS.map((preset) => {
+                const presetAccent =
+                  preset.type === 'Fire'
+                    ? 'hover:border-rose-500/60 hover:text-rose-300 border-rose-500/25'
+                    : preset.type === 'Flood'
+                      ? 'hover:border-blue-500/60 hover:text-blue-300 border-blue-500/25'
+                      : preset.type === 'Medical'
+                        ? 'hover:border-emerald-500/60 hover:text-emerald-300 border-emerald-500/25'
+                        : 'hover:border-amber-500/60 hover:text-amber-300 border-amber-500/25';
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={
+                      isLiteMode
+                        ? 'rounded border border-white px-2.5 py-1 text-xs font-semibold text-white hover:bg-white hover:text-black'
+                        : `rounded-md border bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors ${presetAccent}`
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -917,16 +669,19 @@ export default function CitizenPortal({ language = 'en' }) {
                     key={item.id}
                     type="button"
                     onClick={() => setType(item.id)}
-                    className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition-all ${
+                    className={`relative flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition-all ${
                       isSelected
                         ? isLiteMode
                           ? 'border-2 border-amber-400 bg-amber-400 text-black'
-                          : `${item.accent} ring-1 ring-current`
+                          : `${item.accent} ring-2 ring-current shadow-lg`
                         : isLiteMode
                           ? 'border border-slate-600 bg-black text-slate-300 hover:border-white'
                           : 'border-white/10 bg-slate-950/80 text-slate-400 hover:border-white/25 hover:text-slate-100'
                     }`}
                   >
+                    {isSelected && !isLiteMode && (
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-current shadow-[0_0_8px_currentColor]" />
+                    )}
                     <Icon className="h-4 w-4" />
                     <span>{t.types[item.id] || item.label}</span>
                   </button>
@@ -1117,28 +872,66 @@ export default function CitizenPortal({ language = 'en' }) {
 
           {/* Description */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor="incident-desc"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
-              >
-                {t.situationLabel}
-              </label>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label
+                  htmlFor="incident-desc"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-400"
+                >
+                  {t.situationDetails}
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  Voice-ready (EN / हिंदी / मराठी)
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={handleSpeakSos}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                onClick={() => {
+                  if (isListening && recognitionRef.current) {
+                    recognitionRef.current.stop();
+                    setIsListening(false);
+                    return;
+                  }
+                  const SpeechRecognition =
+                    window.SpeechRecognition || window.webkitSpeechRecognition;
+                  if (!SpeechRecognition) {
+                    alert(
+                      'Voice-to-SOS is not supported in this browser. Please type your emergency details.',
+                    );
+                    return;
+                  }
+                  const recognition = new SpeechRecognition();
+                  recognitionRef.current = recognition;
+                  recognition.lang = 'en-IN';
+                  recognition.continuous = false;
+                  recognition.interimResults = true;
+                  setIsListening(true);
+                  recognition.onresult = (event) => {
+                    let transcript = '';
+                    for (let i = 0; i < event.results.length; i += 1) {
+                      transcript += event.results[i][0].transcript;
+                    }
+                    const cleaned = transcript.trim();
+                    if (cleaned) {
+                      setDescription(cleaned);
+                      setTitle((prevTitle) => {
+                        if (prevTitle && prevTitle.trim().length > 0) return prevTitle;
+                        return cleaned.split(/\s+/).slice(0, 5).join(' ');
+                      });
+                    }
+                  };
+                  recognition.onerror = () => setIsListening(false);
+                  recognition.onend = () => setIsListening(false);
+                  recognition.start();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
                   isListening
-                    ? 'animate-pulse border-rose-500 bg-rose-500/20 text-rose-300'
-                    : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300 hover:border-indigo-400 hover:bg-indigo-500/25'
+                    ? 'border-rose-500 bg-rose-600/25 text-rose-200 animate-pulse shadow-[0_0_12px_rgba(244,63,94,0.4)]'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400/60 hover:text-amber-300'
                 }`}
               >
-                {isListening ? (
-                  <MicOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Mic className="h-3.5 w-3.5" />
-                )}
-                <span>{isListening ? t.listening : t.speakSos}</span>
+                {isListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                <span>{isListening ? '🔴 Listening... (Tap to Stop)' : t.speakSos}</span>
               </button>
             </div>
             <textarea
@@ -1153,15 +946,16 @@ export default function CitizenPortal({ language = 'en' }) {
 
           {/* Location Picker */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="incident-zone"
                 className="text-xs font-semibold uppercase tracking-wider text-slate-400"
               >
                 Pune Location
               </label>
-              <span className="font-mono text-[11px] text-amber-400">
-                {coords.lat}, {coords.lng}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <span>📍 GPS PINNED • {coords.lat}° N, {coords.lng}° E</span>
+                <span className="text-slate-400">({locationLabel.split(',')[0]})</span>
               </span>
             </div>
             <select
@@ -1245,52 +1039,47 @@ export default function CitizenPortal({ language = 'en' }) {
             <span>{t.broadcastSos}</span>
           </button>
 
-          {/* Zero-Data SMS Fallback in Lite Mode */}
-          {isLiteMode && (
-            <div className="rounded-lg border-2 border-amber-400 bg-black p-3.5 text-xs">
-              <p className="font-bold uppercase tracking-wider text-amber-300">
-                Zero-Data SMS Fallback
-              </p>
-              <p className="mt-1 text-slate-300">
-                No internet? Send this compact emergency code via SMS to 112:
-              </p>
-              {(() => {
-                const selectedZone = PUNE_ZONES.find((z) => z.id === zoneId);
-                const zoneShort = selectedZone
-                  ? selectedZone.label.split(',')[0].trim()
-                  : 'Pune';
-                const smsPayload = `AEGIS#${type.toUpperCase()}#${priority.toUpperCase()}#${lat.toFixed(4)},${lng.toFixed(4)}#${zoneShort}`;
-                return (
-                  <div className="mt-2 space-y-2">
-                    <code className="block break-all rounded border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-[11px] text-amber-200">
-                      {smsPayload}
-                    </code>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(smsPayload);
-                          setSmsCopied(true);
-                          setTimeout(() => setSmsCopied(false), 2000);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded border border-white px-2.5 py-1.5 font-semibold text-white hover:bg-white hover:text-black"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        {smsCopied ? 'Copied!' : 'Copy SMS Code'}
-                      </button>
-                      <a
-                        href={`sms:112?body=${encodeURIComponent(smsPayload)}`}
-                        className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-400 px-2.5 py-1.5 font-bold text-black hover:bg-amber-300"
-                      >
-                        <Phone className="h-3.5 w-3.5" />
-                        Send SMS to 112
-                      </a>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          )}
+          {/* Offline Emergency SMS Fallback in Lite Mode */}
+          {isLiteMode && (() => {
+            const zoneShort = (locationLabel || 'Pune').split(',')[0].trim();
+            const smsCode = `AEGIS#${type.toUpperCase()}#${priority.toUpperCase()}#${coords.lat},${coords.lng}#${zoneShort}`;
+            const smsHref = `sms:112?body=${encodeURIComponent(smsCode)}`;
+            return (
+              <div className="rounded-md border-2 border-amber-400 bg-black p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-bold text-amber-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageSquare className="h-4 w-4" />
+                    Zero-Data SMS Fallback
+                  </span>
+                  <span className="font-mono text-[10px] uppercase text-slate-400">OFFLINE</span>
+                </div>
+                <p className="mt-2 break-all rounded border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-[11px] text-white">
+                  {smsCode}
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(smsCode);
+                      setSmsCopied(true);
+                      setTimeout(() => setSmsCopied(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-white px-2.5 py-1.5 font-semibold text-white hover:bg-white hover:text-black"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{smsCopied ? 'Copied!' : 'Copy SMS Code'}</span>
+                  </button>
+                  <a
+                    href={smsHref}
+                    className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-400 px-2.5 py-1.5 font-bold text-black hover:bg-amber-300"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Send SMS to 112</span>
+                  </a>
+                </div>
+              </div>
+            );
+          })()}
         </form>
       </section>
 
@@ -1301,7 +1090,7 @@ export default function CitizenPortal({ language = 'en' }) {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-white sm:text-lg">
-                {isLiteMode ? 'Pune Low-Bandwidth Tactical Feed' : 'Live Pune Crisis Map'}
+                {isLiteMode ? 'Pune Low-Bandwidth Tactical Feed' : t.liveMapHeading}
               </h2>
               <p className="text-xs text-slate-400">
                 {isLiteMode
@@ -1338,7 +1127,7 @@ export default function CitizenPortal({ language = 'en' }) {
               </div>
             </div>
           ) : (
-            <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-white/10 sm:h-[400px]">
+            <div className="relative h-[340px] w-full overflow-hidden rounded-xl border border-white/10 lg:h-[380px]">
               {/* Floating Map HUD Legend & Pin Hint */}
               <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[400] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3 rounded-full border border-white/10 bg-slate-950/75 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
@@ -1373,7 +1162,7 @@ export default function CitizenPortal({ language = 'en' }) {
                 <DarkTileLayer />
                 <MapClickSelector onSelectCoordinates={handleMapPinSelect} />
 
-                {/* Live Hazard Danger Radius Rings */}
+                {/* Active Hazard Danger Radius Rings */}
                 {incidents
                   .filter(
                     (inc) =>
@@ -1389,7 +1178,7 @@ export default function CitizenPortal({ language = 'en' }) {
                           ? '#3b82f6'
                           : inc.type === 'Accident'
                             ? '#f59e0b'
-                            : '#ef4444';
+                            : '#10b981';
                     return (
                       <Circle
                         key={`hazard-ring-${inc.id}`}
@@ -1398,7 +1187,7 @@ export default function CitizenPortal({ language = 'en' }) {
                         pathOptions={{
                           color,
                           fillColor: color,
-                          fillOpacity: 0.16,
+                          fillOpacity: 0.18,
                           weight: 1.5,
                         }}
                       >
@@ -1541,6 +1330,33 @@ export default function CitizenPortal({ language = 'en' }) {
               </MapContainer>
             </div>
           )}
+
+          {/* Nearest Open Shelter & 1-Tap Helplines Footer */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-slate-300">
+              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong className="text-white">Nearest Open Shelter:</strong>{' '}
+                {nearestShelter ? `${nearestShelter.name} (${nearestShelter.remainingSpots} beds)` : 'Checking...'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="tel:112"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-rose-300 hover:bg-rose-500/25"
+              >
+                <Phone className="h-3 w-3" />
+                112 Police/Fire
+              </a>
+              <a
+                href="tel:108"
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <Phone className="h-3 w-3" />
+                108 Ambulance
+              </a>
+            </div>
+          </div>
         </section>
 
         {/* Live Help En Route Tracking Card (directly below the map) */}
@@ -1887,14 +1703,14 @@ export default function CitizenPortal({ language = 'en' }) {
                       </p>
                       <a
                         href={`https://wa.me/?text=${encodeURIComponent(
-                          `I am safe. Heading to ${nearestShelter.name} via AegisResponse Safe Path. Location: https://maps.google.com/?q=${lat.toFixed(4)},${lng.toFixed(4)}`,
+                          `I am safe. Heading to ${nearestShelter.name} via AegisResponse Safe Path. Location: https://maps.google.com/?q=${nearestShelter.lat},${nearestShelter.lng}`,
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition-colors hover:bg-emerald-500"
+                        className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition-colors hover:bg-emerald-500"
                       >
-                        <MessageCircle className="h-4 w-4" />
-                        {t.whatsappSafe}
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>Share &apos;I&apos;m Safe&apos; via WhatsApp</span>
                       </a>
                     </div>
                   ) : (
